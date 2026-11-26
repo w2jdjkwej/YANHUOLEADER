@@ -14,8 +14,8 @@ android {
         applicationId = "com.yanhuozhang.offline"
         minSdk = 31
         targetSdk = 36
-        versionCode = 25
-        versionName = "2.6.0"
+        versionCode = 26
+        versionName = "3.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 仅自用在 arm64 真机上。ML Kit OCR 的原生库每个 ABI 各带一份，只保留 arm64-v8a
         // 可省下约 28MB；代价是 32 位手机和不带 ARM 转译的 x86 模拟器无法安装。

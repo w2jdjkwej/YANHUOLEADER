@@ -5,8 +5,8 @@ import com.yanhuozhang.offline.core.ScreenBounds
 /**
  * 微信支付成功页截图识别商家的设置。只影响本机识别行为，不进备份。
  *
- * 裁剪区默认值按 1200×2608 真机样本实测：“支付成功”在 7.4%–10.5%，商家名 17.8%–20.9%，
- * 金额 22.1%–28.8%，优惠券从 34.3% 开始。裁剪区要同时包住商家名和金额，金额用于交叉校验。
+ * 裁剪区默认值按 1200×2608 真机样本放宽到 5%–55%：跳过顶部状态栏（约 0%–5.5%），
+ * 同时包住“支付成功”标志（7.4%–10.5%）、商家名、金额以及微信改版可能下移的卡片区域。
  */
 data class MerchantOcrSettings(
     val enabled: Boolean = true,
@@ -25,8 +25,8 @@ data class MerchantOcrSettings(
     }
 
     companion object {
-        const val DEFAULT_CROP_TOP_PERCENT = 10
-        const val DEFAULT_CROP_BOTTOM_PERCENT = 40
+        const val DEFAULT_CROP_TOP_PERCENT = 5
+        const val DEFAULT_CROP_BOTTOM_PERCENT = 55
 
         fun isValidCrop(topPercent: Int, bottomPercent: Int): Boolean {
             return topPercent in 0..99 && bottomPercent in 1..100 && topPercent < bottomPercent

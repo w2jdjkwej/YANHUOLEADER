@@ -1,5 +1,6 @@
 package com.yanhuozhang.offline.analysis
 
+import com.yanhuozhang.offline.core.LedgerTime
 import com.yanhuozhang.offline.data.AppDatabase
 import com.yanhuozhang.offline.data.CategoryEntity
 import com.yanhuozhang.offline.data.LedgerRecordEntity
@@ -27,7 +28,7 @@ class MonthlyAnalysisRepository(
     private val database: AppDatabase,
     private val settingsRepository: SettingsRepository,
     private val client: MonthlyAnalysisClient,
-    private val zoneId: ZoneId = ZoneId.of("Asia/Shanghai"),
+    private val zoneId: ZoneId = LedgerTime.zone,
 ) {
     private val analyzer = MonthlyExpenseAnalyzer(zoneId)
 
@@ -43,7 +44,7 @@ class MonthlyAnalysisRepository(
         nowMillis: Long = System.currentTimeMillis(),
     ): MonthlyAnalysisGenerationResult {
         val settings = settingsRepository.settings.first()
-        if (!settings.deepSeekEnabled || settings.deepSeekApiKey.isBlank()) {
+        if (!settings.deepSeekReady) {
             return MonthlyAnalysisGenerationResult.DeepSeekUnavailable
         }
         val snapshot = buildSnapshot(month, nowMillis)

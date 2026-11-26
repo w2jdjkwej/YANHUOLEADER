@@ -5,6 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.yanhuozhang.offline.core.AccountingType
+import com.yanhuozhang.offline.core.DefaultCategories
 import com.yanhuozhang.offline.core.EventSource
 import com.yanhuozhang.offline.core.ObservationKind
 import com.yanhuozhang.offline.core.PaymentChannel
@@ -44,6 +45,12 @@ data class CategoryEntity(
     /** 分类图标 emoji。为空时界面回落到通用标签图标。 */
     val emoji: String? = null,
 )
+
+/** 是否是系统预置的“未分类”支出分类。各处都用它判断，不要再直接比较名字。 */
+val CategoryEntity.isUncategorized: Boolean
+    get() = isSystem &&
+        accountingType == AccountingType.EXPENSE &&
+        name == DefaultCategories.UNCATEGORIZED_NAME
 
 @Entity(
     tableName = "ledger_records",

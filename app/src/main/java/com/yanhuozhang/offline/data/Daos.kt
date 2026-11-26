@@ -31,7 +31,11 @@ interface CategoryDao {
     @Query("SELECT * FROM categories WHERE accountingType = :type AND isActive = 1 ORDER BY sortOrder, id")
     fun observeActive(type: AccountingType): Flow<List<CategoryEntity>>
 
-    @Query("SELECT * FROM categories WHERE name = '未分类' AND accountingType = 'EXPENSE' LIMIT 1")
+    /** 条件与 [isUncategorized] 一致；名字取自 DefaultCategories.UNCATEGORIZED_NAME。 */
+    @Query(
+        "SELECT * FROM categories WHERE isSystem = 1 AND accountingType = 'EXPENSE' " +
+            "AND name = '未分类' LIMIT 1",
+    )
     suspend fun findUncategorizedExpense(): CategoryEntity?
 
     @Query(

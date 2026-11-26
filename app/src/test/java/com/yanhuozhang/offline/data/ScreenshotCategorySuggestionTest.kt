@@ -7,7 +7,6 @@ import com.yanhuozhang.offline.core.AccountingType
 import com.yanhuozhang.offline.core.PaymentChannel
 import com.yanhuozhang.offline.core.StatisticsEffect
 import com.yanhuozhang.offline.core.TransactionDirection
-import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,7 +30,7 @@ class ScreenshotCategorySuggestionTest {
             .allowMainThreadQueries()
             .build()
         DatabaseSeeder.seedDefaultCategories(database.categoryDao())
-        repository = LedgerRepository(database, ZoneId.of("Asia/Shanghai"))
+        repository = LedgerRepository(database)
     }
 
     @After

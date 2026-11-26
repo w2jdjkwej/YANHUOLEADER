@@ -1,6 +1,6 @@
 # 烟火账
 
-烟火账是一款本地优先的个人 Android 记账应用，面向 Android 12–16，主要验收设备为 Android 16、HyperOS 3、机型代码 `2509FPN0BC`。当前版本 **2.6.0**（versionCode 25）。
+烟火账是一款本地优先的个人 Android 记账应用，面向 Android 12–16，主要验收设备为 Android 16、HyperOS 3、机型代码 `2509FPN0BC`。当前版本 **3.0.0**（versionCode 26）。
 
 账单、分类、规则和统计都保存在本机；只有启用 DeepSeek 后，自动分类、消费月报和截图记账才会联网（详见[隐私边界](#隐私边界)）。
 
@@ -38,7 +38,7 @@
 - 自动分类依次使用个人对象规则、本地高可信关键词、DeepSeek；DeepSeek 只能从已有分类中选择；
 - DeepSeek 无法判断、未配置、网络异常或额度不足时保持“未分类”并发通知提醒手动分类；
 - 手动分类时可记住标准化后的交易对象，并同步整理历史相同对象的未分类账单；
-- 自定义分类的名称、emoji 图标、颜色、排序和启用状态，管理个人规则。
+- 自定义分类的名称、emoji 图标、颜色、排序和启用状态（系统的“未分类”不能改名），管理个人规则。
 
 ### 统计与消费月报
 
@@ -75,7 +75,7 @@ $env:ANDROID_SDK_ROOT="C:\path\to\android-sdk"
 .\build.ps1 testDebugUnitTest lintDebug assembleDebug
 ```
 
-- `build.ps1` 是不带 BOM 的 UTF-8 文件并含中文，Windows PowerShell 5.1 会按系统代码页解析而报错，请用 PowerShell 7 运行，或直接设置同样的环境变量后调用 `gradlew.bat`；
+- `build.ps1` 保存为带 BOM 的 UTF-8，Windows PowerShell 5.1 和 PowerShell 7 都能直接运行（不带 BOM 时 5.1 会按系统代码页解析中文而报错）；
 - APK 只打包 `arm64-v8a` 原生库（ML Kit 每个 ABI 各带一份，可省约 28MB），32 位手机和不带 ARM 转译的 x86 模拟器无法安装；
 - Debug 包的包名带 `.debug` 后缀，可以和正式版同时安装，数据互不相通。
 
@@ -95,15 +95,16 @@ $env:YANHUO_KEY_PASSWORD="密钥密码"
 
 ## 代码结构
 
-- `core/`：金额解析、微信通知/短信/支付页/红包模板解析、来源指纹、跨来源匹配、本地关键词分类和统计计算；
+- `core/`：金额解析、微信通知/短信/支付页/红包模板解析、来源指纹、跨来源匹配、本地关键词分类、记账口径（`AccountingRules`）、统计计算和账本时区（`LedgerTime`，统一按北京时间）；
+- `deepseek/`：DeepSeek 请求的公共部分（HTTP 往返、取消、失败提示、请求骨架和回答拆解），分类、月报和截图识别共用；
 - `classification/`：本地规则之后的 DeepSeek 结构化分类与失败回退；
 - `analysis/`：月度消费快照、本地月度分析、月报提示词与 DeepSeek 月报解析；
 - `recognition/`：截图记账的图片预处理、DeepSeek 视觉识别、结果校验、查重提示和分享收件箱；
-- `data/`：Room 表、索引、迁移、DAO、事务仓库和个人规则；
+- `data/`：Room 表、索引、迁移和 DAO；`ObservationIngestor` 负责自动入账（通知、短信、微信支付页和红包的查重、跨来源合并、待确认），`LedgerRepository` 负责账本读取、手动记账、待确认处理、分类和个人规则；
 - `settings/`：DataStore 设置（DeepSeek、截图识别、提醒、应用锁等）；
 - `system/`：通知监听、短信接收、微信支付页无障碍服务与前台服务、支付页截图 OCR、提醒与月报定时任务、HyperOS 设置跳转；
 - `backup/`：版本化备份、认证加密和恢复校验；
-- `ui/`：Compose 页面、统一账单编辑器、月度分析页和 ViewModel。
+- `ui/`：Compose 页面和按页面划分的 ViewModel（主界面 `MainViewModel`、记账表单与截图识别 `RecordEditorViewModel`、设置 `SettingsViewModel`、月报 `MonthlyAnalysisViewModel`）；页面切换由 `AppNavigation` 管理，所有提示经 `YanHuoApp` 显示在当前页面。
 
 ## 隐私边界
 

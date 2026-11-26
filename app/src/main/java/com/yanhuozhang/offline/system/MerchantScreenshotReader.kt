@@ -36,10 +36,15 @@ internal data class MerchantOcrRequest(
     val settings: MerchantOcrSettings,
 )
 
-/** [merchant] 只有在金额交叉校验通过并找到商家时才非空；[summary] 写入诊断日志。 */
+/**
+ * [merchant] 只有在金额交叉校验通过并找到商家时才非空；
+ * [summary] 写入诊断日志；
+ * [retryable] 表示此次未拿到商家但可能只是页面尚未切换完成（如密码框正在收起），值得在短窗口内重试。
+ */
 internal data class MerchantOcrResult(
     val merchant: String?,
     val summary: String,
+    val retryable: Boolean = false,
 )
 
 /**
@@ -92,9 +97,13 @@ internal class MerchantScreenshotReader(
     private suspend fun readLocked(request: MerchantOcrRequest): MerchantOcrResult {
         val screen = when (val attempt = captureScreen()) {
             is ScreenshotAttempt.Failed ->
-                return MerchantOcrResult(null, "截图失败：${describeScreenshotError(attempt.errorCode)}")
+                return MerchantOcrResult(
+                    merchant = null,
+                    summary = "截图失败：${describeScreenshotError(attempt.errorCode)}",
+                    retryable = attempt.errorCode != AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS,
+                )
             is ScreenshotAttempt.Taken -> toSoftwareBitmap(attempt.screenshot)
-                ?: return MerchantOcrResult(null, "截图失败：无法读取截图像素")
+                ?: return MerchantOcrResult(null, "截图失败：无法读取截图像素", retryable = true)
         }
         val fileStem = debugStore.fileStem(request.observedAtMillis, request.amountCents)
         val crop = request.settings.cropBounds(screen.width, screen.height)
@@ -122,7 +131,7 @@ internal class MerchantScreenshotReader(
                 withContext(Dispatchers.IO) { debugStore.saveImage(fileStem, "crop", cropped) }
             }
             if (looksBlank(cropped)) {
-                return MerchantOcrResult(null, "截图为黑屏，可能是安全窗口")
+                return MerchantOcrResult(null, "截图为黑屏，可能是安全窗口", retryable = true)
             }
             val lines = recognize(cropped)
             debugLog(
@@ -136,13 +145,28 @@ internal class MerchantScreenshotReader(
                     merchant = extraction.merchant,
                     summary = "识别到商家=${extraction.merchant}" +
                         if (extraction.matchedByAnchor) "（锚点）" else "（金额上方）",
+                    retryable = false,
+                )
+                OcrMerchantExtraction.NotPaymentPage -> MerchantOcrResult(
+                    merchant = null,
+                    summary = "当前画面不是支付成功页",
+                    retryable = true,
                 )
                 is OcrMerchantExtraction.AmountMismatch -> MerchantOcrResult(
                     merchant = null,
-                    summary = "金额不一致：OCR=${extraction.recognizedAmountsCents}分，无障碍=${request.amountCents}分",
+                    summary = "金额不一致：OCR=${extraction.recognizedAmountsCents}分，通知=${request.amountCents}分",
+                    retryable = true,
                 )
-                OcrMerchantExtraction.AmountNotFound -> MerchantOcrResult(null, "未识别到金额，无法交叉校验")
-                OcrMerchantExtraction.MerchantNotFound -> MerchantOcrResult(null, "金额已校验，但未找到商家")
+                OcrMerchantExtraction.AmountNotFound -> MerchantOcrResult(
+                    merchant = null,
+                    summary = "未识别到金额，无法交叉校验",
+                    retryable = true,
+                )
+                OcrMerchantExtraction.MerchantNotFound -> MerchantOcrResult(
+                    merchant = null,
+                    summary = "金额已校验，但未找到商家",
+                    retryable = true,
+                )
             }
         } finally {
             cropped.recycle()

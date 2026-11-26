@@ -6,42 +6,54 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,18 +61,27 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yanhuozhang.offline.core.AccountingRules
 import com.yanhuozhang.offline.core.AccountingType
+import com.yanhuozhang.offline.core.LedgerTime
+import com.yanhuozhang.offline.core.MoneyParser
 import com.yanhuozhang.offline.core.PaymentChannel
 import com.yanhuozhang.offline.core.StatisticsEffect
 import com.yanhuozhang.offline.core.TransactionDirection
@@ -69,13 +90,33 @@ import com.yanhuozhang.offline.data.LedgerInput
 import com.yanhuozhang.offline.data.LedgerRecordEntity
 import com.yanhuozhang.offline.data.PersonalRuleInput
 import com.yanhuozhang.offline.data.TransactionEventEntity
+import com.yanhuozhang.offline.data.isUncategorized
 import com.yanhuozhang.offline.recognition.PossibleDuplicateFinder
 import com.yanhuozhang.offline.recognition.ScreenshotRecognitionResult
 import com.yanhuozhang.offline.recognition.ScreenshotRecognitionState
+import com.yanhuozhang.offline.ui.theme.moneyColors
+import com.yanhuozhang.offline.ui.theme.yanHuoColors
+import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+
+private enum class MetaDrawerSection {
+    NONE,
+    CHANNEL,
+    NOTE,
+}
+
+private val PrimaryAccountingTypes = listOf(
+    AccountingType.EXPENSE,
+    AccountingType.INCOME,
+    AccountingType.TRANSFER,
+)
+
+private val SecondaryAccountingTypes = listOf(
+    AccountingType.REFUND,
+    AccountingType.FLOW,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,15 +125,15 @@ fun RecordEditorDialog(
     pendingEvent: TransactionEventEntity?,
     categories: List<CategoryEntity>,
     records: List<LedgerRecordEntity>,
-    parseAmount: (String) -> Long?,
     onDismiss: () -> Unit,
     onSave: (LedgerInput, PersonalRuleInput?) -> Unit,
+    onDelete: (() -> Unit)? = null,
     screenshotRecognition: ScreenshotRecognitionState = ScreenshotRecognitionState.Idle,
     screenshotRecognitionAvailable: Boolean = false,
-    /** 为 null 时不显示“从截图识别”；只有新建账单时才传入。 */
     onScreenshotPicked: ((Uri) -> Unit)? = null,
     onCancelScreenshotRecognition: () -> Unit = {},
     onScreenshotRecognitionConsumed: (Long) -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val initialAmount = existing?.amountCents ?: pendingEvent?.amountCents
     var amountText by remember { mutableStateOf(initialAmount?.toYuanText().orEmpty()) }
@@ -102,7 +143,23 @@ fun RecordEditorDialog(
     var direction by remember {
         mutableStateOf(existing?.direction ?: pendingEvent?.direction ?: TransactionDirection.OUT)
     }
-    var categoryId by remember { mutableStateOf(existing?.categoryId) }
+
+    // 新增支出默认选中首个高频日常分类（如“餐饮”），而非“未分类”
+    val initialCategoryId = remember(existing, pendingEvent, categories) {
+        if (existing != null) {
+            existing.categoryId
+        } else if (pendingEvent != null) {
+            null
+        } else {
+            val defaultType = AccountingRules.categoryType(AccountingType.EXPENSE)
+            val sorted = CategoryVisuals.sortForPicker(
+                categories.filter { it.accountingType == defaultType && it.isActive },
+            )
+            sorted.firstOrNull { !it.isUncategorized }?.id ?: sorted.firstOrNull()?.id
+        }
+    }
+    var categoryId by remember { mutableStateOf(initialCategoryId) }
+
     var paymentChannel by remember {
         mutableStateOf(existing?.paymentChannel ?: pendingEvent?.defaultChannel() ?: PaymentChannel.CASH)
     }
@@ -130,10 +187,24 @@ fun RecordEditorDialog(
     var saveRule by remember { mutableStateOf(true) }
     var updateHistoricalUncategorized by remember { mutableStateOf(true) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var confirmDeleteOpen by remember { mutableStateOf(false) }
 
-    // 截图识别回填后的提示；用户改动对应字段后提示随之消失。
+    // 折叠抽屉态：编辑态若已有商家或备注内容则自动展开回显
+    var activeDrawer by remember {
+        mutableStateOf(
+            if ((existing != null || pendingEvent != null) &&
+                (counterparty.isNotBlank() || note.isNotBlank())
+            ) {
+                MetaDrawerSection.NOTE
+            } else {
+                MetaDrawerSection.NONE
+            },
+        )
+    }
+
     val showScreenshotEntry = onScreenshotPicked != null && existing == null && pendingEvent == null
     var screenshotNotice by remember { mutableStateOf<ScreenshotNotice?>(null) }
+    var screenshotSetupHintOpen by remember { mutableStateOf(false) }
     var filledFromScreenshot by remember { mutableStateOf(false) }
     var screenshotAmountMissing by remember { mutableStateOf(false) }
     var screenshotTimeMissing by remember { mutableStateOf(false) }
@@ -144,6 +215,7 @@ fun RecordEditorDialog(
     ) { uri ->
         if (uri != null) {
             screenshotNotice = null
+            screenshotSetupHintOpen = false
             onScreenshotPicked?.invoke(uri)
         }
     }
@@ -159,7 +231,6 @@ fun RecordEditorDialog(
                 direction = recognized.direction
                 categoryId = recognized.categoryId
                 paymentChannel = recognized.paymentChannel
-                // 截图里缺的字段保留表单原值，不清空用户已经填的内容。
                 recognized.amountCents?.let { cents -> amountText = cents.toYuanText() }
                 recognized.counterparty?.let { text -> counterparty = text }
                 recognized.note.takeIf { text -> text.isNotEmpty() }?.let { text -> note = text }
@@ -167,7 +238,6 @@ fun RecordEditorDialog(
                 includeTransferInStats = true
                 adjustOriginalMonth = false
                 relatedRecordId = null
-                // 推测出的交易对象可能不对，默认不据此生成个人规则，用户确认后可自己勾选。
                 saveRule = !recognized.counterpartyInferred
                 filledFromScreenshot = true
                 screenshotAmountMissing = recognized.amountCents == null
@@ -176,6 +246,9 @@ fun RecordEditorDialog(
                 counterpartyBasis = recognized.counterpartyBasis
                 errorText = null
                 screenshotNotice = ScreenshotNotice.Filled(recognized.warnings)
+                if (!recognized.counterparty.isNullOrBlank() || recognized.note.isNotBlank()) {
+                    activeDrawer = MetaDrawerSection.NOTE
+                }
             }
             is ScreenshotRecognitionResult.Failed -> {
                 screenshotNotice = ScreenshotNotice.Failed(result.reason)
@@ -184,17 +257,13 @@ fun RecordEditorDialog(
         onScreenshotRecognitionConsumed(finished.requestId)
     }
 
-    val categoryType = when (accountingType) {
-        AccountingType.INCOME -> AccountingType.INCOME
-        AccountingType.TRANSFER,
-        AccountingType.FLOW,
-        -> AccountingType.TRANSFER
-        AccountingType.EXPENSE,
-        AccountingType.REFUND,
-        -> AccountingType.EXPENSE
-    }
-    val availableCategories = categories.filter { category ->
-        category.accountingType == categoryType && category.isActive
+    val categoryType = AccountingRules.categoryType(accountingType)
+    val availableCategories = remember(categories, categoryType) {
+        CategoryVisuals.sortForPicker(
+            categories.filter { category ->
+                category.accountingType == categoryType && category.isActive
+            },
+        )
     }
     val selectedCategory = categories.firstOrNull { category -> category.id == categoryId }
     val selectedRelatedRecord = records.firstOrNull { record -> record.id == relatedRecordId }
@@ -202,8 +271,8 @@ fun RecordEditorDialog(
         accountingType == AccountingType.EXPENSE &&
             counterparty.isNotBlank() &&
             selectedCategory != null &&
-            selectedCategory.name != "未分类"
-    val duplicateAmountCents = if (filledFromScreenshot) parseAmount(amountText) else null
+            !selectedCategory.isUncategorized
+    val duplicateAmountCents = if (filledFromScreenshot) MoneyParser.parseUserInputCents(amountText) else null
     val possibleDuplicates = remember(
         records,
         duplicateAmountCents,
@@ -228,246 +297,509 @@ fun RecordEditorDialog(
         }
     }
 
+    val amountAccent = when (accountingType) {
+        AccountingType.INCOME -> moneyColors.income
+        AccountingType.EXPENSE -> moneyColors.expense
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val runningRequestId = (screenshotRecognition as? ScreenshotRecognitionState.Running)?.requestId
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val extended = yanHuoColors
+    val context = LocalContext.current
+
+    fun switchAccountingType(candidate: AccountingType) {
+        accountingType = candidate
+        direction = if (candidate == AccountingType.INCOME) {
+            TransactionDirection.IN
+        } else {
+            TransactionDirection.OUT
+        }
+        val nextCategoryType = AccountingRules.categoryType(candidate)
+        val sortedNext = CategoryVisuals.sortForPicker(
+            categories.filter { it.accountingType == nextCategoryType && it.isActive },
+        )
+        categoryId = if (existing == null && pendingEvent == null) {
+            sortedNext.firstOrNull { !it.isUncategorized }?.id ?: sortedNext.firstOrNull()?.id
+        } else {
+            null
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         dragHandle = null,
-        // 自己接管 inset：没有拖拽把手时弹窗会一直顶到屏幕最上沿，标题会被状态栏和灵动岛压住。
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // union 取每条边的较大值：键盘弹起时按 IME 高度让位，否则按系统栏。
-                // 只用 systemBars 的话，键盘会盖住下半张表单，滚不到保存按钮。
-                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = YanHuoDimens.ScreenPadding)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            // 顶部拖拽条
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Column {
-                    Text(
-                        text = if (existing == null) "记录一笔" else "编辑账单",
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Text(
-                        text = "填写金额和交易信息",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "取消")
-                    }
-                }
-            }
-            if (showScreenshotEntry) {
-                ScreenshotRecognitionEntry(
-                    available = screenshotRecognitionAvailable,
-                    runningRequestId = (screenshotRecognition as? ScreenshotRecognitionState.Running)?.requestId,
-                    onPick = {
-                        screenshotPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    },
-                    onCancel = onCancelScreenshotRecognition,
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.outlineVariant),
                 )
             }
-            screenshotNotice?.let { notice -> ScreenshotNoticePanel(notice) }
-            YanHuoPanel(
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
+
+            // 精简顶栏：左侧分层类型切换（支出 | 收入 | 转账 + 更多▾），右侧删除（编辑态）与关闭
+            EditorHeaderTypeBar(
+                selectedType = accountingType,
+                onSelectType = ::switchAccountingType,
+                onDelete = onDelete?.let { { confirmDeleteOpen = true } },
+                onDismiss = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = YanHuoDimens.ScreenPadding)
+                    .padding(bottom = 10.dp),
+            )
+
+            // 主表单内容区（高度紧凑，首屏即可完整呈现，展开抽屉或输入法时平滑滚动）
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = YanHuoDimens.ScreenPadding)
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { value ->
-                        amountText = value
-                        errorText = null
-                        screenshotAmountMissing = false
-                    },
-                    label = { Text("金额（元）") },
-                    supportingText = if (screenshotAmountMissing) {
-                        { Text("截图里没有找到金额，请手动填写") }
-                    } else {
-                        null
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    textStyle = MaterialTheme.typography.headlineMedium,
-                    shape = RoundedCornerShape(18.dp),
-                )
-            }
-            EditorSection(title = "交易类型") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (candidate in AccountingType.entries) {
-                        FilterChip(
-                            selected = accountingType == candidate,
-                            onClick = {
-                                accountingType = candidate
-                                direction = if (candidate == AccountingType.INCOME) {
-                                    TransactionDirection.IN
-                                } else {
-                                    TransactionDirection.OUT
-                                }
-                                categoryId = null
-                            },
-                            label = { Text(accountingTypeLabel(candidate)) },
-                        )
-                    }
-                }
-                if (accountingType == AccountingType.TRANSFER || accountingType == AccountingType.FLOW) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = direction == TransactionDirection.OUT,
-                            onClick = { direction = TransactionDirection.OUT },
-                            label = { Text("转出") },
-                        )
-                        FilterChip(
-                            selected = direction == TransactionDirection.IN,
-                            onClick = { direction = TransactionDirection.IN },
-                            label = { Text("转入") },
-                        )
-                    }
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = includeTransferInStats,
-                            onCheckedChange = { includeTransferInStats = it },
-                        )
-                        Text("计入收入或支出统计")
-                    }
-                }
-            }
-            EditorSection(title = "分类与支付") {
-                Text("分类", style = MaterialTheme.typography.labelLarge)
-                CategoryPicker(
-                    categories = availableCategories,
-                    selectedId = categoryId,
-                    onSelect = { id -> categoryId = id },
-                )
-                Text("支付方式", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (candidate in PaymentChannel.entries) {
-                        FilterChip(
-                            selected = paymentChannel == candidate,
-                            onClick = { paymentChannel = candidate },
-                            label = { Text(paymentChannelLabel(candidate)) },
-                        )
-                    }
-                }
-            }
-            EditorSection(title = "时间与说明") {
-                DateTimeSelector(
-                    timeMillis = transactionTimeMillis,
-                    onTimeChanged = { time ->
-                        transactionTimeMillis = time
-                        screenshotTimeMissing = false
-                    },
-                )
-                if (screenshotTimeMissing) {
-                    Text(
-                        text = "截图里没有可用的交易时间，已使用当前时间，请核对",
-                        color = MaterialTheme.colorScheme.tertiary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                if (accountingType == AccountingType.REFUND) {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = adjustOriginalMonth,
-                            onCheckedChange = { adjustOriginalMonth = it },
-                        )
-                        Text("调整原消费月份（否则冲减退款当月）")
-                    }
-                    if (adjustOriginalMonth) {
-                        SelectionDropdown(
-                            label = "原消费账单",
-                            selectedText = selectedRelatedRecord?.let(::recordOptionText) ?: "请选择",
-                            items = records.filter { record -> record.statisticsEffect == StatisticsEffect.ADD_EXPENSE },
-                            itemText = ::recordOptionText,
-                            onSelected = { record -> relatedRecordId = record.id },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = counterparty,
-                    onValueChange = { text ->
-                        counterparty = text
-                        counterpartyInferred = false
-                    },
-                    label = { Text(if (counterpartyInferred) "交易对象（推测）" else "交易对象（可选）") },
-                    supportingText = if (counterpartyInferred) {
-                        { Text("截图上没有写明，${counterpartyBasis ?: "由截图内容推测"}") }
-                    } else {
-                        null
-                    },
+                // 紧凑金额输入卡 + 内联 AI 截图识别胶囊
+                YanHuoPanel(
                     modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("备注（可选）") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (canSavePersonalRule) {
-                EditorSection(title = "自动归类规则") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = saveRule, onCheckedChange = { saveRule = it })
-                        Text("记住此交易对象，以后自动归为“${selectedCategory?.name.orEmpty()}”")
-                    }
-                    if (saveRule) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = updateHistoricalUncategorized,
-                                onCheckedChange = { updateHistoricalUncategorized = it },
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "¥",
+                                    color = amountAccent.copy(alpha = 0.72f),
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    modifier = Modifier.padding(bottom = 3.dp),
+                                )
+                                BasicTextField(
+                                    value = amountText,
+                                    onValueChange = { value ->
+                                        amountText = value
+                                        errorText = null
+                                        screenshotAmountMissing = false
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.displaySmall.copy(
+                                        fontSize = 32.sp,
+                                        lineHeight = 36.sp,
+                                        color = amountAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    cursorBrush = SolidColor(extended.brandPrimary),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f),
+                                    decorationBox = { innerTextField ->
+                                        if (amountText.isEmpty()) {
+                                            Text(
+                                                text = "0.00",
+                                                style = MaterialTheme.typography.displaySmall.copy(
+                                                    fontSize = 32.sp,
+                                                    lineHeight = 36.sp,
+                                                    fontFeatureSettings = "tnum",
+                                                ),
+                                                color = extended.textMuted.copy(alpha = 0.55f),
+                                            )
+                                        }
+                                        innerTextField()
+                                    },
+                                )
+                            }
+
+                            if (showScreenshotEntry) {
+                                InlineScreenshotPill(
+                                    running = runningRequestId != null,
+                                    onClick = {
+                                        if (runningRequestId != null) {
+                                            onCancelScreenshotRecognition()
+                                        } else if (screenshotRecognitionAvailable) {
+                                            screenshotSetupHintOpen = false
+                                            screenshotPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            )
+                                        } else {
+                                            screenshotSetupHintOpen = !screenshotSetupHintOpen
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        if (screenshotAmountMissing) {
+                            Text(
+                                text = "截图里没有找到金额，请手动填写",
+                                color = extended.warningAccent,
+                                style = MaterialTheme.typography.bodySmall,
                             )
-                            Text("同时修改历史相同对象的未分类账单")
                         }
                     }
                 }
-            }
-            if (possibleDuplicates.isNotEmpty()) {
-                PossibleDuplicatePanel(possibleDuplicates)
-            }
-            errorText?.let { message ->
-                Text(
-                    text = message,
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onDismiss, modifier = Modifier.weight(0.35f)) {
-                    Text("取消")
+
+                // 仅在点击「截图识别」但未配置 DeepSeek 时轻量提示，平时零占位
+                AnimatedVisibility(
+                    visible = screenshotSetupHintOpen && !screenshotRecognitionAvailable && showScreenshotEntry,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = extended.brandContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "请先在设置中启用 DeepSeek 并填写 API Key",
+                                modifier = Modifier.weight(1f),
+                                color = extended.brandPrimary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (onOpenSettings != null) {
+                                TextButton(
+                                    onClick = onOpenSettings,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text("去设置", color = extended.brandPrimary, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
                 }
+
+                // 识别进行中状态条（仅在识别运行时出现）
+                if (showScreenshotEntry && runningRequestId != null) {
+                    InlineScreenshotRunningBanner(
+                        runningRequestId = runningRequestId,
+                        onCancel = onCancelScreenshotRecognition,
+                    )
+                }
+
+                screenshotNotice?.let { notice -> ScreenshotNoticePanel(notice) }
+
+                // 转账 / 资金流转专属方向与统计选项
+                if (accountingType == AccountingType.TRANSFER || accountingType == AccountingType.FLOW) {
+                    YanHuoPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SegmentedCapsuleRow(
+                                items = listOf(TransactionDirection.OUT, TransactionDirection.IN),
+                                selected = direction,
+                                labelOf = { dir -> if (dir == TransactionDirection.OUT) "转出" else "转入" },
+                                onSelect = { dir -> direction = dir },
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { includeTransferInStats = !includeTransferInStats }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = includeTransferInStats,
+                                    onCheckedChange = { includeTransferInStats = it },
+                                )
+                                Text("计入普通收入或支出统计", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
+                // 退款原消费月份调整选项
+                if (accountingType == AccountingType.REFUND) {
+                    YanHuoPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { adjustOriginalMonth = !adjustOriginalMonth },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = adjustOriginalMonth,
+                                    onCheckedChange = { adjustOriginalMonth = it },
+                                )
+                                Text("调整原消费月份（否则冲减退款当月）", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (adjustOriginalMonth) {
+                                SelectionDropdown(
+                                    label = "原消费账单",
+                                    selectedText = selectedRelatedRecord?.let(::recordOptionText) ?: "请选择原消费账单",
+                                    items = records.filter { record -> record.statisticsEffect == StatisticsEffect.ADD_EXPENSE },
+                                    itemText = ::recordOptionText,
+                                    onSelected = { record -> relatedRecordId = record.id },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 5 列彩色语义分类网格（高频前置、未分类移至末尾、紧凑排布）
+                YanHuoPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        CategoryGridPicker(
+                            categories = availableCategories,
+                            selectedId = categoryId,
+                            onSelect = { id -> categoryId = id },
+                        )
+                    }
+                }
+
+                // 低频字段折叠抽屉胶囊条：[支付方式 ▾] [交易时间 ▾] [商家/备注 +]
+                val compactTimeLabel = remember(transactionTimeMillis) {
+                    val zone = LedgerTime.zone
+                    val zdt = Instant.ofEpochMilli(transactionTimeMillis).atZone(zone)
+                    val today = LedgerTime.today()
+                    when (zdt.toLocalDate()) {
+                        today -> "今天 ${compactTimeFormatter.format(zdt)}"
+                        today.minusDays(1) -> "昨天 ${compactTimeFormatter.format(zdt)}"
+                        else -> compactDateTimeFormatter.format(zdt)
+                    }
+                }
+                val noteChipLabel = remember(counterparty, note) {
+                    val parts = listOf(counterparty.trim(), note.trim()).filter { it.isNotEmpty() }
+                    if (parts.isEmpty()) "商家/备注 +" else parts.joinToString(" · ")
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QuickMetaChip(
+                        icon = Icons.Rounded.AccountBalanceWallet,
+                        label = "${paymentChannelLabel(paymentChannel)} ▾",
+                        active = activeDrawer == MetaDrawerSection.CHANNEL,
+                        onClick = {
+                            activeDrawer = if (activeDrawer == MetaDrawerSection.CHANNEL) {
+                                MetaDrawerSection.NONE
+                            } else {
+                                MetaDrawerSection.CHANNEL
+                            }
+                        },
+                    )
+                    QuickMetaChip(
+                        icon = Icons.Rounded.Schedule,
+                        label = "$compactTimeLabel ▾",
+                        active = screenshotTimeMissing,
+                        warning = screenshotTimeMissing,
+                        onClick = {
+                            openDateTimePicker(
+                                context = context,
+                                timeMillis = transactionTimeMillis,
+                                onTimeChanged = { time ->
+                                    transactionTimeMillis = time
+                                    screenshotTimeMissing = false
+                                },
+                            )
+                        },
+                    )
+                    QuickMetaChip(
+                        icon = Icons.Rounded.EditNote,
+                        label = noteChipLabel,
+                        active = activeDrawer == MetaDrawerSection.NOTE || counterparty.isNotBlank() || note.isNotBlank(),
+                        onClick = {
+                            activeDrawer = if (activeDrawer == MetaDrawerSection.NOTE) {
+                                MetaDrawerSection.NONE
+                            } else {
+                                MetaDrawerSection.NOTE
+                            }
+                        },
+                    )
+                }
+
+                if (screenshotTimeMissing) {
+                    Text(
+                        text = "截图里没有可用的交易时间，已使用当前时间，请点上方时间核对",
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        color = extended.warningAccent,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+
+                // 抽屉内容：支付方式选择
+                AnimatedVisibility(
+                    visible = activeDrawer == MetaDrawerSection.CHANNEL,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    YanHuoPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "支付方式",
+                                color = extended.textSecondary,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            SegmentedCapsuleRow(
+                                items = PaymentChannel.entries,
+                                selected = paymentChannel,
+                                labelOf = ::paymentChannelLabel,
+                                onSelect = { channel ->
+                                    paymentChannel = channel
+                                    activeDrawer = MetaDrawerSection.NONE
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // 抽屉内容：商家 / 交易对象 & 备注
+                AnimatedVisibility(
+                    visible = activeDrawer == MetaDrawerSection.NOTE,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    YanHuoPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            SoftFilledField(
+                                value = counterparty,
+                                onValueChange = { text ->
+                                    counterparty = text
+                                    counterpartyInferred = false
+                                },
+                                label = if (counterpartyInferred) "交易对象（推测）" else "商家 / 交易对象（可选）",
+                                supportingText = if (counterpartyInferred) {
+                                    "截图上没有写明，${counterpartyBasis ?: "由截图内容推测"}"
+                                } else {
+                                    null
+                                },
+                            )
+                            SoftFilledField(
+                                value = note,
+                                onValueChange = { note = it },
+                                label = "备注（可选）",
+                            )
+                        }
+                    }
+                }
+
+                // 个人自动分类规则（当商家非空且分类有效时显示）
+                if (canSavePersonalRule) {
+                    YanHuoPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { saveRule = !saveRule },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(checked = saveRule, onCheckedChange = { saveRule = it })
+                                Text(
+                                    text = "记住此对象，以后自动归为「${selectedCategory?.name.orEmpty()}」",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            if (saveRule) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { updateHistoricalUncategorized = !updateHistoricalUncategorized },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = updateHistoricalUncategorized,
+                                        onCheckedChange = { updateHistoricalUncategorized = it },
+                                    )
+                                    Text("同时整理历史相同对象的未分类账单", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (possibleDuplicates.isNotEmpty()) {
+                    PossibleDuplicatePanel(possibleDuplicates)
+                }
+
+                errorText?.let { message ->
+                    Text(
+                        text = message,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            // 底部固定常驻保存栏（首屏免滚动一键保存）
+            HorizontalDivider(thickness = 0.5.dp, color = extended.cardBorder)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = YanHuoDimens.ScreenPadding, vertical = 10.dp),
+            ) {
                 Button(
                     onClick = {
-                        val amountCents = parseAmount(amountText)
+                        val amountCents = MoneyParser.parseUserInputCents(amountText)
                         if (amountCents == null) {
                             errorText = "请输入大于 0 且最多两位小数的金额"
                             return@Button
@@ -476,7 +808,7 @@ fun RecordEditorDialog(
                             errorText = "请选择原消费账单"
                             return@Button
                         }
-                        val effect = statisticsEffect(accountingType, direction, includeTransferInStats)
+                        val effect = AccountingRules.statisticsEffect(accountingType, direction, includeTransferInStats)
                         val statisticsTime = if (accountingType == AccountingType.REFUND && adjustOriginalMonth) {
                             requireNotNull(selectedRelatedRecord).statisticsTimeMillis
                         } else {
@@ -510,10 +842,200 @@ fun RecordEditorDialog(
                         }
                         onSave(input, rule)
                     },
-                    modifier = Modifier.weight(0.65f).height(52.dp),
-                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = extended.brandPrimary,
+                        contentColor = Color.White,
+                    ),
                 ) {
-                    Text("保存")
+                    Text(
+                        text = "保存账单",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+
+    if (confirmDeleteOpen && onDelete != null) {
+        YanHuoDialog(
+            onDismissRequest = { confirmDeleteOpen = false },
+            title = "删除这笔账单？",
+            content = {
+                Text(
+                    text = "账单会移入「设置 → 已删除账单」，相关来源指纹将保留以防重复导入。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            actions = {
+                TextButton(onClick = { confirmDeleteOpen = false }) { Text("取消") }
+                Button(
+                    onClick = {
+                        confirmDeleteOpen = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) { Text("确认删除") }
+            },
+        )
+    }
+}
+
+/**
+ * 精简顶栏与分层类型切换：
+ * 左侧高频分段控制器（支出 | 收入 | 转账）+ 低频类型下拉胶囊（更多 ▾ / 退款 ▾ / 资金流转 ▾），
+ * 右侧放置删除按钮（编辑态浅红底）与关闭按钮 ✕。
+ */
+@Composable
+private fun EditorHeaderTypeBar(
+    selectedType: AccountingType,
+    onSelectType: (AccountingType) -> Unit,
+    onDelete: (() -> Unit)?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extended = yanHuoColors
+    val isSecondarySelected = selectedType in SecondaryAccountingTypes
+    var moreExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 高频分段控制器：支出 | 收入 | 转账
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (type in PrimaryAccountingTypes) {
+                    val isSelected = selectedType == type
+                    Surface(
+                        onClick = { onSelectType(type) },
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (isSelected) extended.bgSurface else Color.Transparent,
+                        shadowElevation = if (isSelected) 1.dp else 0.dp,
+                    ) {
+                        Text(
+                            text = accountingTypeLabel(type),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            color = if (isSelected) extended.brandPrimary else extended.textSecondary,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // 低频类型下拉胶囊（退款 / 资金流转）
+            Box {
+                Surface(
+                    onClick = { moreExpanded = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSecondarySelected) extended.brandContainer else extended.bgSurface,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isSecondarySelected) extended.brandPrimary.copy(alpha = 0.4f) else extended.cardBorder,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (isSecondarySelected) accountingTypeLabel(selectedType) else "更多",
+                            color = if (isSecondarySelected) extended.brandPrimary else extended.textSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSecondarySelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = "更多交易类型",
+                            modifier = Modifier.size(15.dp),
+                            tint = if (isSecondarySelected) extended.brandPrimary else extended.textSecondary,
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = moreExpanded,
+                    onDismissRequest = { moreExpanded = false },
+                    containerColor = extended.bgSurface,
+                ) {
+                    for (type in SecondaryAccountingTypes) {
+                        val selected = selectedType == type
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = accountingTypeLabel(type),
+                                    color = if (selected) extended.brandPrimary else extended.textPrimary,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            onClick = {
+                                onSelectType(type)
+                                moreExpanded = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onDelete != null) {
+                Surface(
+                    onClick = onDelete,
+                    modifier = Modifier.size(34.dp),
+                    shape = CircleShape,
+                    color = extended.expenseSoft,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "删除账单",
+                            modifier = Modifier.size(18.dp),
+                            tint = moneyColors.expenseAccent,
+                        )
+                    }
+                }
+            }
+            Surface(
+                onClick = onDismiss,
+                modifier = Modifier.size(34.dp),
+                shape = CircleShape,
+                color = extended.bgSurface,
+                border = BorderStroke(1.dp, extended.cardBorder),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭",
+                        modifier = Modifier.size(18.dp),
+                        tint = extended.textSecondary,
+                    )
                 }
             }
         }
@@ -521,22 +1043,201 @@ fun RecordEditorDialog(
 }
 
 @Composable
-private fun EditorSection(
-    title: String,
-    content: @Composable () -> Unit,
+private fun InlineScreenshotPill(
+    running: Boolean,
+    onClick: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text(
-            text = title,
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.labelLarge,
-        )
-        YanHuoPanel(modifier = Modifier.fillMaxWidth()) {
+    val extended = yanHuoColors
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = extended.brandContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (running) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = extended.brandPrimary,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = extended.brandPrimary,
+                )
+            }
+            Text(
+                text = if (running) "识别中" else "截图识别",
+                color = extended.brandPrimary,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InlineScreenshotRunningBanner(
+    runningRequestId: Long,
+    onCancel: () -> Unit,
+) {
+    var elapsedSeconds by remember(runningRequestId) { mutableIntStateOf(0) }
+    LaunchedEffect(runningRequestId) {
+        while (true) {
+            delay(1_000)
+            elapsedSeconds += 1
+        }
+    }
+    val extended = yanHuoColors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = extended.brandContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = extended.brandPrimary,
+            )
             Column(
-                modifier = Modifier.fillMaxWidth().padding(15.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                content()
+                Text(
+                    text = "正在识别截图…",
+                    color = extended.textPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                    text = "思考模式可能需要几十秒 · 已用 $elapsedSeconds 秒",
+                    color = extended.textSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            TextButton(onClick = onCancel) {
+                Text("取消", color = extended.brandPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickMetaChip(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    warning: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val extended = yanHuoColors
+    val bgColor = when {
+        warning -> extended.warningSoft
+        active -> extended.brandContainer
+        else -> extended.bgSurface
+    }
+    val fgColor = when {
+        warning -> extended.warningAccent
+        active -> extended.brandPrimary
+        else -> extended.textSecondary
+    }
+    val borderColor = when {
+        warning -> extended.warningAccent.copy(alpha = 0.45f)
+        active -> extended.brandPrimary.copy(alpha = 0.35f)
+        else -> extended.cardBorder
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = fgColor,
+            )
+            Text(
+                text = label,
+                color = fgColor,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryGridPicker(
+    categories: List<CategoryEntity>,
+    selectedId: Long?,
+    onSelect: (Long) -> Unit,
+) {
+    val rows = categories.chunked(5)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (rowItems in rows) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (category in rowItems) {
+                    val selected = category.id == selectedId
+                    val visual = CategoryVisuals.of(category)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(category.id) }
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        CategoryAvatar(
+                            category = category,
+                            size = 38.dp,
+                            inverted = selected,
+                        )
+                        Text(
+                            text = category.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            color = if (selected) {
+                                visual.iconColor
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+                repeat(5 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
     }
@@ -551,56 +1252,78 @@ private fun <T> SelectionDropdown(
     onSelected: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(label)
-        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-            Text(selectedText)
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            for (item in items) {
-                DropdownMenuItem(
-                    text = { Text(itemText(item)) },
-                    onClick = { onSelected(item); expanded = false },
-                )
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+        Box {
+            Surface(
+                onClick = { expanded = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = selectedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (item in items) {
+                    DropdownMenuItem(
+                        text = { Text(itemText(item)) },
+                        onClick = { onSelected(item); expanded = false },
+                    )
+                }
             }
         }
     }
 }
 
-@Composable
-private fun DateTimeSelector(timeMillis: Long, onTimeChanged: (Long) -> Unit) {
-    val context = LocalContext.current
-    val zone = ZoneId.systemDefault()
+private fun openDateTimePicker(
+    context: android.content.Context,
+    timeMillis: Long,
+    onTimeChanged: (Long) -> Unit,
+) {
+    val zone = LedgerTime.zone
     val dateTime = Instant.ofEpochMilli(timeMillis).atZone(zone)
-    val formatter = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm") }
-    OutlinedButton(
-        onClick = {
-            DatePickerDialog(
+    DatePickerDialog(
+        context,
+        { _, year, month, day ->
+            val selectedDate = dateTime.withYear(year).withMonth(month + 1).withDayOfMonth(day)
+            TimePickerDialog(
                 context,
-                { _, year, month, day ->
-                    val selectedDate = dateTime.withYear(year).withMonth(month + 1).withDayOfMonth(day)
-                    TimePickerDialog(
-                        context,
-                        { _, hour, minute ->
-                            onTimeChanged(
-                                selectedDate.withHour(hour).withMinute(minute).withSecond(0).toInstant().toEpochMilli(),
-                            )
-                        },
-                        dateTime.hour,
-                        dateTime.minute,
-                        true,
-                    ).show()
+                { _, hour, minute ->
+                    onTimeChanged(
+                        selectedDate.withHour(hour).withMinute(minute).withSecond(0).toInstant().toEpochMilli(),
+                    )
                 },
-                dateTime.year,
-                dateTime.monthValue - 1,
-                dateTime.dayOfMonth,
+                dateTime.hour,
+                dateTime.minute,
+                true,
             ).show()
         },
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text("日期时间：${formatter.format(dateTime)}")
-    }
+        dateTime.year,
+        dateTime.monthValue - 1,
+        dateTime.dayOfMonth,
+    ).show()
 }
+
+private val compactTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val compactDateTimeFormatter = DateTimeFormatter.ofPattern("M/d HH:mm")
 
 private fun Long.toYuanText(): String = BigDecimal(this).movePointLeft(2).stripTrailingZeros().toPlainString()
 
@@ -622,81 +1345,6 @@ private fun TransactionEventEntity.defaultChannel(): PaymentChannel {
     }
 }
 
-private fun statisticsEffect(
-    type: AccountingType,
-    direction: TransactionDirection,
-    includeTransfer: Boolean,
-): StatisticsEffect {
-    return when (type) {
-        AccountingType.INCOME -> StatisticsEffect.ADD_INCOME
-        AccountingType.EXPENSE -> StatisticsEffect.ADD_EXPENSE
-        AccountingType.REFUND -> StatisticsEffect.SUBTRACT_EXPENSE
-        AccountingType.TRANSFER,
-        AccountingType.FLOW,
-        -> if (!includeTransfer) {
-            StatisticsEffect.NONE
-        } else if (direction == TransactionDirection.IN) {
-            StatisticsEffect.ADD_INCOME
-        } else {
-            StatisticsEffect.ADD_EXPENSE
-        }
-    }
-}
-
-/**
- * 分类选择从下拉框改成横向色块网格：
- * 分类色和 emoji 在这里最有用，用户是靠图标而不是文字找分类的。
- */
-@Composable
-private fun CategoryPicker(
-    categories: List<CategoryEntity>,
-    selectedId: Long?,
-    onSelect: (Long) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for (category in categories) {
-            val style = categoryStyleOf(category)
-            val selected = category.id == selectedId
-            Column(
-                modifier = Modifier
-                    .width(66.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelect(category.id) }
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (selected) {
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(19.dp))
-                                .background(style.color),
-                        )
-                    }
-                    CategoryAvatar(category = category, size = 46.dp)
-                }
-                Text(
-                    text = category.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        }
-    }
-}
-
 fun accountingTypeLabel(type: AccountingType): String = when (type) {
     AccountingType.INCOME -> "收入"
     AccountingType.EXPENSE -> "支出"
@@ -713,5 +1361,6 @@ fun paymentChannelLabel(channel: PaymentChannel): String = when (channel) {
 }
 
 private fun recordOptionText(record: LedgerRecordEntity): String {
-    return "${record.amountCents.toYuanText()} 元 · ${record.note.ifBlank { "无备注" }}"
+    val label = record.counterparty?.takeIf { it.isNotBlank() } ?: record.note.ifBlank { "无备注" }
+    return "¥${record.amountCents.toYuanText()} · $label"
 }

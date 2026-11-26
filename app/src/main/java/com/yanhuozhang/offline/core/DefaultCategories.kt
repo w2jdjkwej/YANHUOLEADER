@@ -41,10 +41,16 @@ object DefaultCategories {
 
     const val FALLBACK_EMOJI: String = "🏷️"
 
+    /**
+     * 系统预置的“未分类”支出分类：自动记账没有命中任何规则时归到这里，等待手动或 DeepSeek 分类。
+     * 它的身份靠 isSystem + 支出类型 + 这个名字确定，所以不允许改名（见 LedgerRepository.updateCategory）。
+     */
+    const val UNCATEGORIZED_NAME: String = "未分类"
+
     val items: List<DefaultCategory> = buildList {
         addGroup(
             AccountingType.EXPENSE,
-            style("未分类", "#78909C", "❔"),
+            style(UNCATEGORIZED_NAME, "#78909C", "❔"),
             style("餐饮", "#EF5350", "🍜"),
             style("交通", "#42A5F5", "🚌"),
             style("购物", "#EC407A", "🛍️"),

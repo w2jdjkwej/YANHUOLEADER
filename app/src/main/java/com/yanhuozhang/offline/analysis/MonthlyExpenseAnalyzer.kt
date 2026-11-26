@@ -1,7 +1,10 @@
 package com.yanhuozhang.offline.analysis
 
 import com.yanhuozhang.offline.core.CounterpartyNormalizer
+import com.yanhuozhang.offline.core.DefaultCategories
+import com.yanhuozhang.offline.core.LedgerTime
 import com.yanhuozhang.offline.core.StatisticsEffect
+import com.yanhuozhang.offline.core.affectsExpense
 import com.yanhuozhang.offline.data.CategoryEntity
 import com.yanhuozhang.offline.data.LedgerRecordEntity
 import com.yanhuozhang.offline.data.LedgerStatus
@@ -18,7 +21,7 @@ import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 class MonthlyExpenseAnalyzer(
-    private val zoneId: ZoneId = ZoneId.of("Asia/Shanghai"),
+    private val zoneId: ZoneId = LedgerTime.zone,
 ) {
     fun analyze(
         records: List<LedgerRecordEntity>,
@@ -28,9 +31,7 @@ class MonthlyExpenseAnalyzer(
     ): MonthlyAnalysisPayload? {
         val categoryNames = categories.associate { category -> category.id to category.name }
         val relevantRecords = records.filter { record ->
-            record.status == LedgerStatus.ACTIVE &&
-                (record.statisticsEffect == StatisticsEffect.ADD_EXPENSE ||
-                    record.statisticsEffect == StatisticsEffect.SUBTRACT_EXPENSE)
+            record.status == LedgerStatus.ACTIVE && record.statisticsEffect.affectsExpense
         }
         val currentRecords = relevantRecords.filter { record -> record.statisticsMonth() == month }
         if (currentRecords.isEmpty()) {
@@ -424,7 +425,7 @@ class MonthlyExpenseAnalyzer(
             val monthExpenses = recordsByMonth[historicalMonth].orEmpty().filter { record ->
                 record.statisticsEffect == StatisticsEffect.ADD_EXPENSE
             }
-            val amounts = monthExpenses.groupBy { record -> categoryNames[record.categoryId] ?: "未分类" }
+            val amounts = monthExpenses.groupBy { record -> categoryNames[record.categoryId] ?: DefaultCategories.UNCATEGORIZED_NAME }
             for ((category, items) in amounts) {
                 historicalCategoryAmounts.getOrPut(category) { mutableMapOf() }[historicalMonth] =
                     items.sumOf { record -> record.amountCents }
@@ -739,7 +740,7 @@ class MonthlyExpenseAnalyzer(
         val merchantText = normalizedText(counterparty, 80)
         return AnalyzedRecord(
             record = this,
-            category = categoryNames[categoryId] ?: "未分类",
+            category = categoryNames[categoryId] ?: DefaultCategories.UNCATEGORIZED_NAME,
             merchant = merchantText ?: "未知商家",
             merchantKey = CounterpartyNormalizer.normalize(merchantText),
             dateTime = ZonedDateTime.ofInstant(

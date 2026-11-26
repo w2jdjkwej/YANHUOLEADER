@@ -26,6 +26,7 @@ secrets.properties
 *.zip
 *.hprof
 hs_err_pid*.log
+replay_pid*.log
 
 # Internal development notes are not part of the public source snapshot.
 /docs/IMPLEMENTATION_PLAN.md

@@ -72,7 +72,7 @@
                 android:resource="@xml/wechat_payment_accessibility_service" />
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="实时读取微信支付成功页用于本机自动记账，避免系统冻结后台进程导致漏读" />
+                android:value="收到微信支付通知后在本机截屏识别商家并保持后台运行，避免系统冻结导致漏记账" />
         </service>
 
         <receiver

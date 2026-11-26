@@ -7,6 +7,7 @@ import com.yanhuozhang.offline.core.EventSource
 import com.yanhuozhang.offline.core.ObservationKind
 import com.yanhuozhang.offline.core.RawObservation
 import com.yanhuozhang.offline.core.TransactionDirection
+import com.yanhuozhang.offline.core.WechatPageEvent
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -21,8 +22,9 @@ import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class ObservationIngestionRepositoryTest {
+class ObservationIngestorTest {
     private lateinit var database: AppDatabase
+    private lateinit var ingestor: ObservationIngestor
     private lateinit var repository: LedgerRepository
 
     @Before
@@ -32,7 +34,8 @@ class ObservationIngestionRepositoryTest {
             .allowMainThreadQueries()
             .build()
         DatabaseSeeder.seedDefaultCategories(database.categoryDao())
-        repository = LedgerRepository(database, ZoneId.of("Asia/Shanghai"))
+        ingestor = ObservationIngestor(database, ZoneId.of("Asia/Shanghai"))
+        repository = LedgerRepository(database)
     }
 
     @After
@@ -44,8 +47,8 @@ class ObservationIngestionRepositoryTest {
     fun `replayed notification creates one ledger record`() = runBlocking {
         val raw = paymentNotification("key-1", 1_000_000, "已支付￥14.80")
 
-        val first = repository.ingest(raw)
-        val second = repository.ingest(raw)
+        val first = ingestor.ingest(raw)
+        val second = ingestor.ingest(raw)
 
         assertTrue(first is IngestionOutcome.Created)
         assertEquals(IngestionOutcome.Duplicate, second)
@@ -64,8 +67,8 @@ class ObservationIngestionRepositoryTest {
             observedAtMillis = 1_003_000,
         )
 
-        val first = repository.ingest(notification)
-        val second = repository.ingest(sms)
+        val first = ingestor.ingest(notification)
+        val second = ingestor.ingest(sms)
 
         assertTrue(first is IngestionOutcome.Created)
         assertTrue(second is IngestionOutcome.Attached)
@@ -76,9 +79,9 @@ class ObservationIngestionRepositoryTest {
 
     @Test
     fun `two same source payments close together stay pending`() = runBlocking {
-        repository.ingest(paymentNotification("key-1", 1_000_000, "已支付￥6.00"))
+        ingestor.ingest(paymentNotification("key-1", 1_000_000, "已支付￥6.00"))
 
-        val outcome = repository.ingest(paymentNotification("key-2", 1_060_000, "已支付￥6.00"))
+        val outcome = ingestor.ingest(paymentNotification("key-2", 1_060_000, "已支付￥6.00"))
 
         assertTrue(outcome is IngestionOutcome.Pending)
         assertEquals(1, database.ledgerDao().getAll().size)
@@ -87,8 +90,8 @@ class ObservationIngestionRepositoryTest {
 
     @Test
     fun `payment page creates record with counterparty before notification`() = runBlocking {
-        val pageOutcome = repository.ingest(paymentPage("吉林大学", "10.00", 1_000_000))
-        val notificationOutcome = repository.ingest(
+        val pageOutcome = ingestor.ingest(paymentPage("吉林大学", 1000, 1_000_000))
+        val notificationOutcome = ingestor.ingest(
             paymentNotification("notification-10", 1_001_000, "已支付￥10.00"),
         )
 
@@ -101,9 +104,38 @@ class ObservationIngestionRepositoryTest {
     }
 
     @Test
+    fun `merchant name containing an amount does not change the page amount`() = runBlocking {
+        // 旧版把支付页拼成“支付成功\n10元快剪\n￥25.00”再解析，取到的是商家名里的 10 元。
+        val outcome = ingestor.ingest(paymentPage("10元快剪", 2500, 1_000_000)) as IngestionOutcome.Created
+
+        val record = requireNotNull(database.ledgerDao().findById(outcome.recordId))
+        assertEquals(2500L, record.amountCents)
+        assertEquals("10元快剪", record.counterparty)
+        assertEquals(2500L, database.eventDao().getAll().single().amountCents)
+    }
+
+    @Test
+    fun `page event stores the same original text as before`() = runBlocking {
+        ingestor.ingest(paymentPage("吉林大学", 1000, 1_000_000))
+
+        assertEquals("支付成功\n吉林大学\n￥10.00", database.eventDao().getAll().single().rawText)
+    }
+
+    @Test
+    fun `replayed page event is recognized as duplicate`() = runBlocking {
+        val event = paymentPage("吉林大学", 1000, 1_000_000)
+
+        ingestor.ingest(event)
+        val replay = ingestor.ingest(event)
+
+        assertEquals(IngestionOutcome.Duplicate, replay)
+        assertEquals(1, database.eventDao().getAll().size)
+    }
+
+    @Test
     fun `local restaurant keyword classifies without remote fallback`() = runBlocking {
-        val outcome = repository.ingest(
-            paymentPage("满座儿餐饮服务（北京）有限公司", "23.50", 1_000_000),
+        val outcome = ingestor.ingest(
+            paymentPage("满座儿餐饮服务（北京）有限公司", 2350, 1_000_000),
         ) as IngestionOutcome.Created
 
         val dining = database.categoryDao().getAll().first { category -> category.name == "餐饮" }
@@ -113,20 +145,20 @@ class ObservationIngestionRepositoryTest {
 
     @Test
     fun `unknown counterparty requests remote classification`() = runBlocking {
-        val outcome = repository.ingest(
-            paymentPage("静至安然（**兵）", "4.60", 1_000_000),
+        val outcome = ingestor.ingest(
+            paymentPage("静至安然（**兵）", 460, 1_000_000),
         ) as IngestionOutcome.Created
 
-        val uncategorized = database.categoryDao().getAll().first { category -> category.name == "未分类" }
+        val uncategorized = requireNotNull(database.categoryDao().findUncategorizedExpense())
         assertEquals(uncategorized.id, database.ledgerDao().findById(outcome.recordId)?.categoryId)
         assertTrue(outcome.needsRemoteClassification)
     }
 
     @Test
     fun `payment page enriches notification record instead of creating another`() = runBlocking {
-        repository.ingest(paymentNotification("notification-11", 1_000_000, "已支付￥10.00"))
+        ingestor.ingest(paymentNotification("notification-11", 1_000_000, "已支付￥10.00"))
 
-        val pageOutcome = repository.ingest(paymentPage("吉林大学", "10.00", 1_001_000))
+        val pageOutcome = ingestor.ingest(paymentPage("吉林大学", 1000, 1_001_000))
 
         assertTrue(pageOutcome is IngestionOutcome.Attached)
         val records = database.ledgerDao().getAll()
@@ -137,14 +169,14 @@ class ObservationIngestionRepositoryTest {
 
     @Test
     fun `page attach after unclassified notification classifies the record locally`() = runBlocking {
-        val notificationOutcome = repository.ingest(
+        val notificationOutcome = ingestor.ingest(
             paymentNotification("notification-12", 1_000_000, "已支付￥23.50"),
         ) as IngestionOutcome.Created
         assertTrue(notificationOutcome.needsRemoteClassification)
         assertTrue(repository.isUnclassifiedRecord(notificationOutcome.recordId))
 
-        val pageOutcome = repository.ingest(
-            paymentPage("满座儿餐饮服务（北京）有限公司", "23.50", 1_003_000),
+        val pageOutcome = ingestor.ingest(
+            paymentPage("满座儿餐饮服务（北京）有限公司", 2350, 1_003_000),
         )
 
         val attached = pageOutcome as IngestionOutcome.Attached
@@ -159,15 +191,15 @@ class ObservationIngestionRepositoryTest {
 
     @Test
     fun `merchant appearing after blank payment page enriches and classifies the same record`() = runBlocking {
-        val notificationOutcome = repository.ingest(
+        val notificationOutcome = ingestor.ingest(
             paymentNotification("notification-13", 1_000_000, "已支付￥52.90"),
         ) as IngestionOutcome.Created
-        val blankPageOutcome = repository.ingest(
-            paymentPage(null, "52.90", 1_001_000, sourceEventId = "page-session-13"),
+        val blankPageOutcome = ingestor.ingest(
+            paymentPage(null, 5290, 1_001_000, sourceEventId = "page-session-13"),
         )
 
-        val merchantPageOutcome = repository.ingest(
-            paymentPage("京东", "52.90", 1_001_500, sourceEventId = "page-session-13"),
+        val merchantPageOutcome = ingestor.ingest(
+            paymentPage("京东", 5290, 1_001_500, sourceEventId = "page-session-13"),
         )
 
         assertTrue(blankPageOutcome is IngestionOutcome.Attached)
@@ -184,7 +216,7 @@ class ObservationIngestionRepositoryTest {
 
     @Test
     fun `payment page without counterparty stays pending`() = runBlocking {
-        val outcome = repository.ingest(paymentPage(null, "10.00", 1_000_000))
+        val outcome = ingestor.ingest(paymentPage(null, 1000, 1_000_000))
 
         assertTrue(outcome is IngestionOutcome.Pending)
         assertTrue(database.ledgerDao().getAll().isEmpty())
@@ -192,26 +224,81 @@ class ObservationIngestionRepositoryTest {
     }
 
     @Test
-    fun `sent red packet creates pending event without ordinary expense record`() = runBlocking {
-        val raw = RawObservation(
-            source = EventSource.WECHAT_PAYMENT_PAGE,
-            sourceEventId = "red-packet-1000000-1",
-            title = null,
-            content = "微信红包已发送\n￥0.01",
-            observedAtMillis = 1_000_000,
+    fun `blank counterparty is treated as missing`() = runBlocking {
+        val outcome = ingestor.ingest(paymentPage("  ", 1000, 1_000_000))
+
+        assertTrue(outcome is IngestionOutcome.Pending)
+        assertNull(database.eventDao().getAll().single().counterparty)
+    }
+
+    @Test
+    fun `direct counterparty enrichment fills target record and classifies locally`() = runBlocking {
+        val created = ingestor.ingest(
+            paymentNotification("notification-enrich-1", 1_000_000, "已支付￥18.50"),
+        ) as IngestionOutcome.Created
+
+        val outcome = ingestor.enrichRecordCounterparty(
+            recordId = created.recordId,
+            sourceEventId = "ocr-notification-enrich-1",
+            amountCents = 1_850,
+            counterparty = "沙县小吃",
+            observedAtMillis = 1_001_000,
         )
 
-        val outcome = repository.ingest(raw)
+        val attached = outcome as IngestionOutcome.Attached
+        assertTrue(!attached.needsRemoteClassification)
+        val record = database.ledgerDao().findById(created.recordId)
+        val dining = database.categoryDao().getAll().first { category -> category.name == "餐饮" }
+        assertEquals("沙县小吃", record?.counterparty)
+        assertEquals(dining.id, record?.categoryId)
+        assertEquals(2, database.eventDao().findByRecordId(created.recordId).size)
+    }
 
-        assertEquals(IngestionOutcome.Pending(1, "红包需要确认"), outcome)
-        assertTrue(database.ledgerDao().getAll().isEmpty())
-        val event = database.eventDao().getAll().single()
-        assertEquals(1L, event.amountCents)
-        assertEquals(TransactionDirection.OUT, event.direction)
-        assertEquals(ObservationKind.RED_PACKET, event.kind)
-        assertEquals(EventStatus.PENDING, event.status)
-        assertNull(event.recordId)
-        assertNull(event.counterparty)
+    @Test
+    fun `direct counterparty enrichment does not overwrite existing merchant`() = runBlocking {
+        val created = ingestor.ingest(
+            paymentPage("原商家", 1_850, 1_000_000),
+        ) as IngestionOutcome.Created
+
+        val outcome = ingestor.enrichRecordCounterparty(
+            recordId = created.recordId,
+            sourceEventId = "ocr-overwrite-attempt",
+            amountCents = 1_850,
+            counterparty = "新商家",
+            observedAtMillis = 1_001_000,
+        )
+
+        assertEquals(IngestionOutcome.Duplicate, outcome)
+        assertEquals("原商家", database.ledgerDao().findById(created.recordId)?.counterparty)
+    }
+
+    @Test
+    fun `pending event counterparty enrichment fills blank counterparty`() = runBlocking {
+        ingestor.ingest(paymentNotification("key-p1", 1_000_000, "已支付￥6.00"))
+        val pending = ingestor.ingest(
+            paymentNotification("key-p2", 1_060_000, "已支付￥6.00"),
+        ) as IngestionOutcome.Pending
+
+        val updated = ingestor.enrichPendingEventCounterparty(pending.eventId, "蜜雪冰城")
+
+        assertTrue(updated)
+        assertEquals("蜜雪冰城", database.eventDao().findById(pending.eventId)?.counterparty)
+    }
+
+    @Test
+    fun `payment page text observation is no longer parsed`() = runBlocking {
+        val outcome = ingestor.ingest(
+            RawObservation(
+                source = EventSource.WECHAT_PAYMENT_PAGE,
+                sourceEventId = "legacy-text",
+                title = "吉林大学",
+                content = "支付成功\n吉林大学\n￥10.00",
+                observedAtMillis = 1_000_000,
+            ),
+        )
+
+        assertEquals(IngestionOutcome.Unsupported, outcome)
+        assertTrue(database.eventDao().getAll().isEmpty())
     }
 
     private fun paymentNotification(
@@ -230,15 +317,14 @@ class ObservationIngestionRepositoryTest {
 
     private fun paymentPage(
         counterparty: String?,
-        amount: String,
+        amountCents: Long,
         observedAtMillis: Long,
-        sourceEventId: String = "page-$observedAtMillis-$amount-${counterparty.orEmpty()}",
-    ): RawObservation {
-        return RawObservation(
-            source = EventSource.WECHAT_PAYMENT_PAGE,
+        sourceEventId: String = "page-$observedAtMillis-$amountCents-${counterparty.orEmpty()}",
+    ): WechatPageEvent.Payment {
+        return WechatPageEvent.Payment(
             sourceEventId = sourceEventId,
-            title = counterparty,
-            content = "支付成功\n${counterparty.orEmpty()}\n￥$amount",
+            amountCents = amountCents,
+            counterparty = counterparty,
             observedAtMillis = observedAtMillis,
         )
     }

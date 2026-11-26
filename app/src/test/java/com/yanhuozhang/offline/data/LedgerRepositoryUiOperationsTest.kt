@@ -9,6 +9,7 @@ import com.yanhuozhang.offline.core.PaymentChannel
 import com.yanhuozhang.offline.core.RawObservation
 import com.yanhuozhang.offline.core.StatisticsEffect
 import com.yanhuozhang.offline.core.TransactionDirection
+import com.yanhuozhang.offline.core.WechatPageEvent
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -26,6 +27,7 @@ import java.time.ZoneId
 class LedgerRepositoryUiOperationsTest {
     private lateinit var database: AppDatabase
     private lateinit var repository: LedgerRepository
+    private lateinit var ingestor: ObservationIngestor
 
     @Before
     fun setUp() = runBlocking {
@@ -34,7 +36,8 @@ class LedgerRepositoryUiOperationsTest {
             .allowMainThreadQueries()
             .build()
         DatabaseSeeder.seedDefaultCategories(database.categoryDao())
-        repository = LedgerRepository(database, ZoneId.of("Asia/Shanghai"))
+        repository = LedgerRepository(database)
+        ingestor = ObservationIngestor(database, ZoneId.of("Asia/Shanghai"))
     }
 
     @After
@@ -58,7 +61,7 @@ class LedgerRepositoryUiOperationsTest {
     @Test
     fun `pending event can merge into chosen record`() = runBlocking {
         val recordId = repository.addManual(sampleInput(2000, "已有账单"), 500)
-        val pending = repository.ingest(unclearNotification("merge-key")) as IngestionOutcome.Pending
+        val pending = ingestor.ingest(unclearNotification("merge-key")) as IngestionOutcome.Pending
 
         repository.mergePending(pending.eventId, recordId)
 
@@ -70,10 +73,10 @@ class LedgerRepositoryUiOperationsTest {
     @Test
     fun `ignored pending event stays ignored on replay`() = runBlocking {
         val raw = unclearNotification("ignore-key")
-        val pending = repository.ingest(raw) as IngestionOutcome.Pending
+        val pending = ingestor.ingest(raw) as IngestionOutcome.Pending
 
         repository.ignorePending(pending.eventId, 2_000)
-        val replay = repository.ingest(raw)
+        val replay = ingestor.ingest(raw)
 
         assertEquals(EventStatus.IGNORED, database.eventDao().findById(pending.eventId)?.status)
         assertEquals(IngestionOutcome.Ignored, replay)
@@ -88,6 +91,31 @@ class LedgerRepositoryUiOperationsTest {
         assertEquals("饮品", category?.name)
         assertEquals(2, category?.sortOrder)
         assertEquals(false, category?.isActive)
+    }
+
+    @Test
+    fun `uncategorized category keeps its name but other fields can change`() = runBlocking {
+        val uncategorized = requireNotNull(database.categoryDao().findUncategorizedExpense())
+        assertTrue(uncategorized.isUncategorized)
+
+        val error = runCatching {
+            repository.updateCategory(uncategorized.id, "待分类", uncategorized.sortOrder, true)
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+
+        repository.updateCategory(uncategorized.id, "未分类", 9, true, emoji = "❓")
+        val updated = requireNotNull(database.categoryDao().findUncategorizedExpense())
+        assertEquals(uncategorized.id, updated.id)
+        assertEquals(9, updated.sortOrder)
+        assertEquals("❓", updated.emoji)
+    }
+
+    @Test
+    fun `user category is never treated as uncategorized`() = runBlocking {
+        val id = repository.addCategory("未分类", AccountingType.INCOME, 20)
+
+        val category = requireNotNull(database.categoryDao().findById(id))
+        assertEquals(false, category.isUncategorized)
     }
 
     @Test
@@ -125,7 +153,7 @@ class LedgerRepositoryUiOperationsTest {
             nowMillis = 500,
         )
 
-        val outcome = repository.ingest(
+        val outcome = ingestor.ingest(
             RawObservation(
                 source = EventSource.WECHAT_NOTIFICATION,
                 sourceEventId = "rule-key",
@@ -173,12 +201,11 @@ class LedgerRepositoryUiOperationsTest {
         assertEquals(shopping.id, database.ledgerDao().findById(historicalId)?.categoryId)
         assertEquals("静至安然", repository.rules.first().single().matchText)
 
-        val automatic = repository.ingest(
-            RawObservation(
-                source = EventSource.WECHAT_PAYMENT_PAGE,
+        val automatic = ingestor.ingest(
+            WechatPageEvent.Payment(
                 sourceEventId = "learned-counterparty",
-                title = "静至安然（**兵）",
-                content = "支付成功\n静至安然（**兵）\n￥12.00",
+                amountCents = 1200,
+                counterparty = "静至安然（**兵）",
                 observedAtMillis = 3_000,
             ),
         ) as IngestionOutcome.Created

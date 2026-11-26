@@ -1,9 +1,12 @@
 package com.yanhuozhang.offline.recognition
 
+import com.yanhuozhang.offline.core.AccountingRules
 import com.yanhuozhang.offline.core.AccountingType
 import com.yanhuozhang.offline.core.PaymentChannel
 import com.yanhuozhang.offline.core.TransactionDirection
 import com.yanhuozhang.offline.data.CategoryEntity
+import com.yanhuozhang.offline.deepseek.DeepSeekPayloads
+import com.yanhuozhang.offline.deepseek.messageContent
 import java.time.DateTimeException
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -15,9 +18,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 /**
@@ -49,15 +50,7 @@ internal object ScreenshotResponseParser {
         zoneId: ZoneId,
     ): ScreenshotRecognitionResult {
         val content = try {
-            val response = json.parseToJsonElement(responseText).jsonObject
-            response["choices"]?.jsonArray
-                ?.firstOrNull()
-                ?.jsonObject
-                ?.get("message")
-                ?.jsonObject
-                ?.get("content")
-                ?.jsonPrimitive
-                ?.contentOrNull
+            DeepSeekPayloads.firstChoice(responseText)?.messageContent()
         } catch (_: Exception) {
             null
         }
@@ -65,7 +58,7 @@ internal object ScreenshotResponseParser {
             return ScreenshotRecognitionResult.Failed("DeepSeek 未返回识别结果，请重试")
         }
         val result = try {
-            extractJsonObject(content)?.let { text -> json.parseToJsonElement(text).jsonObject }
+            DeepSeekPayloads.extractJsonObject(content)?.let { text -> json.parseToJsonElement(text).jsonObject }
         } catch (_: Exception) {
             null
         } ?: return ScreenshotRecognitionResult.Failed("DeepSeek 返回内容无法解析，请重试")
@@ -144,7 +137,7 @@ internal object ScreenshotResponseParser {
             .joinToString(" · ")
             .take(MAX_NOTE_LENGTH)
 
-        val categoryType = categoryTypeFor(accountingType)
+        val categoryType = AccountingRules.categoryType(accountingType)
         val suggestedCategoryId = result.long("categoryId")?.takeIf { id ->
             categories.any { category ->
                 category.id == id && category.isActive && category.accountingType == categoryType
@@ -170,19 +163,6 @@ internal object ScreenshotResponseParser {
                 warnings = (warnings + modelWarnings).distinct(),
             ),
         )
-    }
-
-    /** 与记账表单的分类筛选一致：退款用支出分类，资金流转用转账分类。 */
-    fun categoryTypeFor(accountingType: AccountingType): AccountingType {
-        return when (accountingType) {
-            AccountingType.INCOME -> AccountingType.INCOME
-            AccountingType.TRANSFER,
-            AccountingType.FLOW,
-            -> AccountingType.TRANSFER
-            AccountingType.EXPENSE,
-            AccountingType.REFUND,
-            -> AccountingType.EXPENSE
-        }
     }
 
     internal fun parseAmountCents(text: String?): Long? {
@@ -236,20 +216,6 @@ internal object ScreenshotResponseParser {
             warnings += "截图只有日期没有时刻，时间按 12:00 填写"
         }
         return millis
-    }
-
-    private fun extractJsonObject(contentText: String): String? {
-        var normalized = contentText.trim()
-        if (normalized.startsWith("```")) {
-            normalized = normalized.substringAfter('\n', "")
-            normalized = normalized.substringBeforeLast("```").trim()
-        }
-        val firstBrace = normalized.indexOf('{')
-        val lastBrace = normalized.lastIndexOf('}')
-        if (firstBrace < 0 || lastBrace <= firstBrace) {
-            return null
-        }
-        return normalized.substring(firstBrace, lastBrace + 1)
     }
 
     private fun JsonObject.text(key: String): String? {

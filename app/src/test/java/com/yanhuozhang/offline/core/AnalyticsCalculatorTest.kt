@@ -1,9 +1,5 @@
-package com.yanhuozhang.offline.ui
+package com.yanhuozhang.offline.core
 
-import com.yanhuozhang.offline.core.AccountingType
-import com.yanhuozhang.offline.core.PaymentChannel
-import com.yanhuozhang.offline.core.StatisticsEffect
-import com.yanhuozhang.offline.core.TransactionDirection
 import com.yanhuozhang.offline.data.LedgerRecordEntity
 import com.yanhuozhang.offline.data.LedgerStatus
 import org.junit.Assert.assertEquals

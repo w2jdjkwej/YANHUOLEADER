@@ -5,10 +5,6 @@ import com.yanhuozhang.offline.core.AccountingType
 import com.yanhuozhang.offline.core.CounterpartyNormalizer
 import com.yanhuozhang.offline.core.DefaultCategories
 import com.yanhuozhang.offline.core.EventSource
-import com.yanhuozhang.offline.core.LocalCategoryClassifier
-import com.yanhuozhang.offline.core.MatchCandidate
-import com.yanhuozhang.offline.core.MatchDecision
-import com.yanhuozhang.offline.core.MoneyParser
 import com.yanhuozhang.offline.core.ObservationKind
 import com.yanhuozhang.offline.core.ParsedObservation
 import com.yanhuozhang.offline.core.PaymentChannel
@@ -16,30 +12,7 @@ import com.yanhuozhang.offline.core.RawObservation
 import com.yanhuozhang.offline.core.SourceFingerprint
 import com.yanhuozhang.offline.core.StatisticsEffect
 import com.yanhuozhang.offline.core.TransactionDirection
-import com.yanhuozhang.offline.core.TransactionMatcher
-import com.yanhuozhang.offline.core.WechatNotificationParser
-import com.yanhuozhang.offline.core.WechatPaymentPageParser
-import com.yanhuozhang.offline.core.WechatRedPacketParser
-import com.yanhuozhang.offline.core.WechatSmsParser
-import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
-
-sealed interface IngestionOutcome {
-    data class Created(
-        val recordId: Long,
-        val needsRemoteClassification: Boolean = false,
-    ) : IngestionOutcome
-
-    data class Attached(
-        val recordId: Long,
-        val needsRemoteClassification: Boolean = false,
-    ) : IngestionOutcome
-
-    data class Pending(val eventId: Long, val reason: String) : IngestionOutcome
-    data object Duplicate : IngestionOutcome
-    data object Ignored : IngestionOutcome
-    data object Unsupported : IngestionOutcome
-}
 
 data class LedgerInput(
     val amountCents: Long,
@@ -70,9 +43,12 @@ data class RemoteClassificationContext(
     val categories: List<CategoryEntity>,
 )
 
+/**
+ * 账本的读取和手动操作：记账、编辑、删除恢复、处理待确认、分类与个人规则，以及给自动分类用的查询。
+ * 通知、短信和微信页面的自动入账在 [ObservationIngestor]。
+ */
 class LedgerRepository(
     private val database: AppDatabase,
-    private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     val records: Flow<List<LedgerRecordEntity>> = database.ledgerDao().observeActive()
     val deletedRecords: Flow<List<LedgerRecordEntity>> = database.ledgerDao().observeDeleted()
@@ -271,6 +247,9 @@ class LedgerRepository(
         val trimmedName = name.trim()
         require(trimmedName.isNotEmpty()) { "分类名称不能为空" }
         val existing = requireNotNull(database.categoryDao().findById(id)) { "分类不存在" }
+        require(!existing.isUncategorized || trimmedName == existing.name) {
+            "“${existing.name}”是系统分类，不能改名"
+        }
         database.categoryDao().update(
             existing.copy(
                 name = trimmedName,
@@ -297,7 +276,7 @@ class LedgerRepository(
         val categories = database.categoryDao().getAll().filter { category ->
             category.isActive &&
                 category.accountingType == AccountingType.EXPENSE &&
-                category.name != "未分类"
+                category.id != uncategorizedId
         }
         if (categories.isEmpty()) {
             return null
@@ -337,7 +316,7 @@ class LedgerRepository(
             return rule.categoryId
         }
         if (accountingType == AccountingType.EXPENSE) {
-            return findLocalCategory(counterparty, note)?.id
+            return database.categoryDao().findLocalCategory(counterparty, note)?.id
         }
         return null
     }
@@ -361,216 +340,6 @@ class LedgerRepository(
                 updatedAtMillis = nowMillis,
             ) > 0
         }
-    }
-
-    suspend fun ingest(raw: RawObservation): IngestionOutcome {
-        val parsed = parseObservation(raw) ?: return IngestionOutcome.Unsupported
-        val fingerprint = SourceFingerprint.create(raw)
-
-        return database.withTransaction {
-            if (database.ignoredFingerprintDao().exists(fingerprint)) {
-                return@withTransaction IngestionOutcome.Ignored
-            }
-            if (database.eventDao().fingerprintExists(fingerprint)) {
-                return@withTransaction IngestionOutcome.Duplicate
-            }
-
-            DatabaseSeeder.seedDefaultCategories(database.categoryDao())
-            val candidates = findCandidates(parsed)
-            when (val decision = TransactionMatcher.match(parsed, false, candidates)) {
-                MatchDecision.DuplicateEvent -> IngestionOutcome.Duplicate
-                MatchDecision.CreateRecord -> createRecordAndEvent(parsed, fingerprint)
-                is MatchDecision.AttachToRecord -> attachEvent(parsed, fingerprint, decision.recordId)
-                is MatchDecision.NeedConfirmation -> createPendingEvent(parsed, fingerprint, decision.reason)
-            }
-        }
-    }
-
-    private fun parseObservation(raw: RawObservation): ParsedObservation? {
-        return when (raw.source) {
-            EventSource.WECHAT_NOTIFICATION -> WechatNotificationParser.parseOrNull(raw)
-            EventSource.WECHAT_SMS -> WechatSmsParser.parseOrNull(raw, zoneId)
-            EventSource.WECHAT_PAYMENT_PAGE ->
-                WechatPaymentPageParser.parseRaw(raw) ?: WechatRedPacketParser.parseRaw(raw)
-            EventSource.BANK_SMS -> parseBankSms(raw)
-            EventSource.MANUAL -> null
-        }
-    }
-
-    private fun parseBankSms(raw: RawObservation): ParsedObservation {
-        val isOutgoing = listOf("支出", "消费", "扣款").any(raw.content::contains)
-        return ParsedObservation(
-            source = raw.source,
-            sourceEventId = raw.sourceEventId,
-            rawText = raw.content,
-            amountCents = MoneyParser.parseCents(raw.content),
-            direction = if (isOutgoing) TransactionDirection.OUT else null,
-            kind = ObservationKind.UNKNOWN,
-            transactionTimeMillis = null,
-            observedAtMillis = raw.observedAtMillis,
-            canAutoRecord = false,
-        )
-    }
-
-    private suspend fun findCandidates(parsed: ParsedObservation): List<MatchCandidate> {
-        val amountCents = parsed.amountCents ?: return emptyList()
-        val direction = parsed.direction ?: return emptyList()
-        val transactionTimeMillis = parsed.transactionTimeMillis ?: return emptyList()
-
-        val records = database.ledgerDao().findMatchCandidates(
-            amountCents = amountCents,
-            direction = direction,
-            paymentChannel = PaymentChannel.WECHAT,
-            startTimeMillis = transactionTimeMillis - TransactionMatcher.MATCH_WINDOW_MILLIS,
-            endTimeMillis = transactionTimeMillis + TransactionMatcher.MATCH_WINDOW_MILLIS,
-        )
-        val recordIds = records.map { record -> record.id }
-        val eventsByRecordId = if (recordIds.isEmpty()) {
-            emptyMap()
-        } else {
-            database.eventDao().findByRecordIds(recordIds)
-                .filter { event -> event.recordId != null }
-                .groupBy { event -> requireNotNull(event.recordId) }
-        }
-
-        return records.map { record ->
-            val events = eventsByRecordId[record.id].orEmpty()
-            MatchCandidate(
-                recordId = record.id,
-                amountCents = record.amountCents,
-                direction = record.direction,
-                transactionTimeMillis = record.transactionTimeMillis,
-                paymentChannel = record.paymentChannel,
-                observedSources = events.map { event -> event.source }.toSet(),
-                counterparty = record.counterparty,
-                incompletePaymentPageEventIds = events.asSequence()
-                    .filter { event -> event.source == EventSource.WECHAT_PAYMENT_PAGE }
-                    .filter { event -> event.counterparty.isNullOrBlank() }
-                    .map { event -> event.sourceEventId }
-                    .toSet(),
-            )
-        }
-    }
-
-    private suspend fun createRecordAndEvent(
-        parsed: ParsedObservation,
-        fingerprint: String,
-    ): IngestionOutcome.Created {
-        val amountCents = requireNotNull(parsed.amountCents)
-        val transactionTimeMillis = requireNotNull(parsed.transactionTimeMillis)
-        val personalRule = PersonalRuleMatcher.findMatch(
-            rules = database.ruleDao().getActive(),
-            observation = parsed,
-            paymentChannel = PaymentChannel.WECHAT,
-        )
-        val localCategory = if (personalRule == null) {
-            findLocalCategory(parsed.counterparty, parsed.rawText)
-        } else {
-            null
-        }
-        val categoryId = personalRule?.categoryId
-            ?: localCategory?.id
-            ?: database.categoryDao().findUncategorizedExpense()?.id
-        val needsRemoteClassification = personalRule == null && localCategory == null
-        val recordId = database.ledgerDao().insert(
-            LedgerRecordEntity(
-                amountCents = amountCents,
-                direction = TransactionDirection.OUT,
-                accountingType = personalRule?.accountingType ?: AccountingType.EXPENSE,
-                statisticsEffect = personalRule?.statisticsEffect ?: StatisticsEffect.ADD_EXPENSE,
-                categoryId = categoryId,
-                paymentChannel = PaymentChannel.WECHAT,
-                counterparty = parsed.counterparty,
-                transactionTimeMillis = transactionTimeMillis,
-                relatedRecordId = null,
-                note = "",
-                status = LedgerStatus.ACTIVE,
-                createdAtMillis = parsed.observedAtMillis,
-                updatedAtMillis = parsed.observedAtMillis,
-            ),
-        )
-        insertEvent(parsed, fingerprint, recordId, EventStatus.LINKED)
-        return IngestionOutcome.Created(recordId, needsRemoteClassification)
-    }
-
-    private suspend fun attachEvent(
-        parsed: ParsedObservation,
-        fingerprint: String,
-        recordId: Long,
-    ): IngestionOutcome.Attached {
-        insertEvent(parsed, fingerprint, recordId, EventStatus.LINKED)
-        parsed.counterparty?.let { counterparty ->
-            database.ledgerDao().fillCounterpartyIfBlank(
-                recordId = recordId,
-                counterparty = counterparty,
-                updatedAtMillis = parsed.observedAtMillis,
-            )
-        }
-        val record = database.ledgerDao().findById(recordId)
-        val uncategorizedId = database.categoryDao().findUncategorizedExpense()?.id
-        val isUnclassified = record != null && record.categoryId == uncategorizedId
-        val personalRule = if (isUnclassified) {
-            PersonalRuleMatcher.findMatch(
-                rules = database.ruleDao().getActive(),
-                observation = parsed,
-                paymentChannel = requireNotNull(record).paymentChannel,
-            )
-        } else {
-            null
-        }
-        val localCategory = if (isUnclassified && personalRule == null) {
-            findLocalCategory(parsed.counterparty, parsed.rawText)
-        } else {
-            null
-        }
-        val matchedCategoryId = personalRule?.categoryId ?: localCategory?.id
-        if (record != null && matchedCategoryId != null) {
-            database.ledgerDao().updateClassification(
-                recordId = record.id,
-                categoryId = matchedCategoryId,
-                accountingType = personalRule?.accountingType ?: AccountingType.EXPENSE,
-                statisticsEffect = personalRule?.statisticsEffect ?: StatisticsEffect.ADD_EXPENSE,
-                updatedAtMillis = parsed.observedAtMillis,
-            )
-        }
-        return IngestionOutcome.Attached(
-            recordId = recordId,
-            needsRemoteClassification = isUnclassified && matchedCategoryId == null,
-        )
-    }
-
-    private suspend fun createPendingEvent(
-        parsed: ParsedObservation,
-        fingerprint: String,
-        reason: String,
-    ): IngestionOutcome.Pending {
-        val eventId = insertEvent(parsed, fingerprint, null, EventStatus.PENDING)
-        return IngestionOutcome.Pending(eventId, reason)
-    }
-
-    private suspend fun insertEvent(
-        parsed: ParsedObservation,
-        fingerprint: String,
-        recordId: Long?,
-        status: EventStatus,
-    ): Long {
-        return database.eventDao().insert(
-            TransactionEventEntity(
-                recordId = recordId,
-                source = parsed.source,
-                sourceEventId = parsed.sourceEventId,
-                sourceFingerprint = fingerprint,
-                rawText = parsed.rawText,
-                counterparty = parsed.counterparty,
-                amountCents = parsed.amountCents,
-                direction = parsed.direction,
-                kind = parsed.kind,
-                transactionTimeMillis = parsed.transactionTimeMillis,
-                observedAtMillis = parsed.observedAtMillis,
-                status = status,
-                createdAtMillis = parsed.observedAtMillis,
-            ),
-        )
     }
 
     private suspend fun insertRecord(input: LedgerInput, nowMillis: Long): Long {
@@ -659,11 +428,6 @@ class LedgerRepository(
                 )
             }
         }
-    }
-
-    private suspend fun findLocalCategory(counterparty: String?, note: String?): CategoryEntity? {
-        val match = LocalCategoryClassifier.classify(counterparty, note) ?: return null
-        return database.categoryDao().findActiveByName(match.categoryName, AccountingType.EXPENSE)
     }
 
     private fun AccountingType.toObservationKind(): ObservationKind {

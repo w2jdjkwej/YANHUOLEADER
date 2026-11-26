@@ -9,12 +9,16 @@ import com.yanhuozhang.offline.classification.DeepSeekCategoryClassifier
 import com.yanhuozhang.offline.data.AppDatabase
 import com.yanhuozhang.offline.data.DatabaseSeeder
 import com.yanhuozhang.offline.data.LedgerRepository
+import com.yanhuozhang.offline.data.ObservationIngestor
+import com.yanhuozhang.offline.deepseek.DeepSeekChatClient
 import com.yanhuozhang.offline.recognition.BitmapScreenshotImageEncoder
 import com.yanhuozhang.offline.recognition.DeepSeekScreenshotRecognizer
 import com.yanhuozhang.offline.recognition.ScreenshotRecognitionService
 import com.yanhuozhang.offline.recognition.SharedScreenshotInbox
 import com.yanhuozhang.offline.settings.SettingsRepository
+import com.yanhuozhang.offline.system.MerchantOcrDebugStore
 import com.yanhuozhang.offline.system.SystemNotificationManager
+import com.yanhuozhang.offline.system.WechatMerchantCaptureCoordinator
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,24 +57,33 @@ class AppContainer(application: Application) {
     val database: AppDatabase = AppDatabase.getInstance(application)
     val settingsRepository = SettingsRepository(application)
     val ledgerRepository = LedgerRepository(database)
+    private val observationIngestor = ObservationIngestor(database)
     val backupRepository = BackupRepository(database)
+    private val deepSeekChatClient = DeepSeekChatClient()
     val monthlyAnalysisRepository = MonthlyAnalysisRepository(
         database = database,
         settingsRepository = settingsRepository,
-        client = DeepSeekMonthlyAnalysisClient(),
+        client = DeepSeekMonthlyAnalysisClient(deepSeekChatClient),
     )
     val screenshotRecognitionService = ScreenshotRecognitionService(
         settingsRepository = settingsRepository,
         ledgerRepository = ledgerRepository,
         imageEncoder = BitmapScreenshotImageEncoder(),
-        recognizer = DeepSeekScreenshotRecognizer(),
+        recognizer = DeepSeekScreenshotRecognizer(deepSeekChatClient),
     )
     val sharedScreenshotInbox = SharedScreenshotInbox(File(application.cacheDir, "shared-screenshots"))
     val notificationManager = SystemNotificationManager(application)
+    val merchantOcrDebugStore = MerchantOcrDebugStore(application)
+    val merchantCaptureCoordinator = WechatMerchantCaptureCoordinator(
+        debugLogWriter = { sourceEventId, message ->
+            merchantOcrDebugStore.appendLog(sourceEventId, message)
+        },
+    )
     val automaticClassificationCoordinator = AutomaticClassificationCoordinator(
+        ingestor = observationIngestor,
         repository = ledgerRepository,
         settingsRepository = settingsRepository,
-        classifier = DeepSeekCategoryClassifier(),
+        classifier = DeepSeekCategoryClassifier(deepSeekChatClient),
         notificationManager = notificationManager,
         applicationScope = applicationScope,
     )

@@ -25,6 +25,10 @@ data class AppSettings(
     val deepSeekThinkingMode: DeepSeekThinkingMode = DeepSeekThinkingMode.DISABLED,
     val merchantOcr: MerchantOcrSettings = MerchantOcrSettings(),
 ) {
+    /** DeepSeek 已启用且填了 API Key；自动分类、月报和截图识别都以此为准。 */
+    val deepSeekReady: Boolean
+        get() = deepSeekEnabled && deepSeekApiKey.isNotBlank()
+
     fun toBackupSettings(): BackupSettings {
         return BackupSettings(
             reminderEnabled = reminderEnabled,

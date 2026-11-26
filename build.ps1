@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 if ([string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
     throw "未设置 JAVA_HOME。请将它指向 JDK 17 后重试。"

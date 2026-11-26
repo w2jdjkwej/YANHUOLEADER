@@ -85,9 +85,9 @@ data class PermissionHealth(
 
     val paymentPageReaderDescription: String
         get() = when {
-            !accessibilityGranted -> "请开启微信支付页面读取，以提取支付成功页中的金额和商家。"
-            !accessibilityServiceConnected -> "权限已开启，但读取服务未连接。请进入系统设置，将烟火账的服务关闭后重新开启。"
-            else -> "读取服务已连接，可提取微信支付成功页中的金额和商家。"
+            !accessibilityGranted -> "请开启微信支付页面识别，收到微信支付通知后将在本机截屏提取商家名。"
+            !accessibilityServiceConnected -> "权限已开启，但识别服务未连接。请进入系统设置，将烟火账的服务关闭后重新开启。"
+            else -> "识别服务已连接，收到微信支付通知后将在本机截屏提取商家名。"
         }
 }
 

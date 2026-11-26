@@ -25,6 +25,7 @@ import java.time.ZoneId
 class LedgerRepositoryOperationsTest {
     private lateinit var database: AppDatabase
     private lateinit var repository: LedgerRepository
+    private lateinit var ingestor: ObservationIngestor
 
     @Before
     fun setUp() = runBlocking {
@@ -33,7 +34,8 @@ class LedgerRepositoryOperationsTest {
             .allowMainThreadQueries()
             .build()
         DatabaseSeeder.seedDefaultCategories(database.categoryDao())
-        repository = LedgerRepository(database, ZoneId.of("Asia/Shanghai"))
+        repository = LedgerRepository(database)
+        ingestor = ObservationIngestor(database, ZoneId.of("Asia/Shanghai"))
     }
 
     @After
@@ -69,10 +71,10 @@ class LedgerRepositoryOperationsTest {
     @Test
     fun `deleted automatic record cannot be recreated by replay`() = runBlocking {
         val raw = paymentNotification("key-delete", 1_000_000, "已支付￥14.80")
-        val created = repository.ingest(raw) as IngestionOutcome.Created
+        val created = ingestor.ingest(raw) as IngestionOutcome.Created
 
         repository.softDelete(created.recordId, nowMillis = 2_000_000)
-        val replay = repository.ingest(raw)
+        val replay = ingestor.ingest(raw)
 
         assertEquals(IngestionOutcome.Ignored, replay)
         assertEquals(LedgerStatus.DELETED, database.ledgerDao().findById(created.recordId)?.status)
@@ -81,7 +83,7 @@ class LedgerRepositoryOperationsTest {
     @Test
     fun `pending event can become confirmed record`() = runBlocking {
         val raw = paymentNotification("key-pending", 1_000_000, "支付消息￥20.00")
-        val pending = repository.ingest(raw) as IngestionOutcome.Pending
+        val pending = ingestor.ingest(raw) as IngestionOutcome.Pending
 
         val recordId = repository.confirmPendingAsNewRecord(
             eventId = pending.eventId,

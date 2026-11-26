@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.yanhuozhang.offline.YanHuoApplication
 import com.yanhuozhang.offline.analysis.MonthlyAnalysisGenerationResult
+import com.yanhuozhang.offline.core.LedgerTime
 import java.time.Duration
 import java.time.LocalTime
 import java.time.YearMonth
@@ -78,7 +79,7 @@ class MonthlyAnalysisWorker(
         }
         MonthlyAnalysisScheduler.scheduleNext(
             context = application,
-            now = ZonedDateTime.now().plusDays(1),
+            now = LedgerTime.now().plusDays(1),
         )
         return Result.success()
     }
@@ -92,7 +93,7 @@ class MonthlyAnalysisWorker(
 object MonthlyAnalysisScheduler {
     fun scheduleNext(
         context: Context,
-        now: ZonedDateTime = ZonedDateTime.now(),
+        now: ZonedDateTime = LedgerTime.now(),
     ) {
         val schedule = MonthlyAnalysisTimeCalculator.next(now)
         val delay = Duration.between(now, schedule.runAt).coerceAtLeast(Duration.ZERO)

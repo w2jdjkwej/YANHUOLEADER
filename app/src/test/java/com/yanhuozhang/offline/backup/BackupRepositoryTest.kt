@@ -31,7 +31,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -47,7 +46,7 @@ class BackupRepositoryTest {
             .allowMainThreadQueries()
             .build()
         DatabaseSeeder.seedDefaultCategories(database.categoryDao())
-        ledgerRepository = LedgerRepository(database, ZoneId.of("Asia/Shanghai"))
+        ledgerRepository = LedgerRepository(database)
         backupRepository = BackupRepository(database)
     }
 

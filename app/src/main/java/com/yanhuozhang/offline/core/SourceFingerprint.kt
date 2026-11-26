@@ -4,14 +4,34 @@ import java.security.MessageDigest
 
 object SourceFingerprint {
     fun create(raw: RawObservation): String {
-        val normalizedTitle = normalize(raw.title.orEmpty())
-        val normalizedContent = normalize(raw.content)
+        return create(raw.source, raw.sourceEventId, raw.observedAtMillis, raw.title, raw.content)
+    }
+
+    /** 与旧版把页面事件拼成 RawObservation 后算出的指纹完全一致。 */
+    fun create(event: WechatPageEvent): String {
+        val title = (event as? WechatPageEvent.Payment)?.counterparty
+        return create(
+            EventSource.WECHAT_PAYMENT_PAGE,
+            event.sourceEventId,
+            event.observedAtMillis,
+            title,
+            event.description,
+        )
+    }
+
+    private fun create(
+        source: EventSource,
+        sourceEventId: String,
+        observedAtMillis: Long,
+        title: String?,
+        content: String,
+    ): String {
         val input = listOf(
-            raw.source.name,
-            raw.sourceEventId,
-            raw.observedAtMillis.toString(),
-            normalizedTitle,
-            normalizedContent,
+            source.name,
+            sourceEventId,
+            observedAtMillis.toString(),
+            normalize(title.orEmpty()),
+            normalize(content),
         ).joinToString("|")
 
         val digest = MessageDigest.getInstance("SHA-256")

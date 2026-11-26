@@ -1,6 +1,7 @@
 package com.yanhuozhang.offline.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,12 +9,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DocumentScanner
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,9 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yanhuozhang.offline.core.LedgerTime
 import com.yanhuozhang.offline.data.LedgerRecordEntity
+import com.yanhuozhang.offline.ui.theme.yanHuoColors
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 
@@ -39,11 +41,6 @@ internal sealed interface ScreenshotNotice {
     data class Failed(val reason: String) : ScreenshotNotice
 }
 
-/**
- * “从截图识别”按钮；识别进行中换成进度和取消按钮。
- *
- * 思考模式下识别可能要几十秒，所以显示已用时间，让用户知道没有卡住。
- */
 @Composable
 internal fun ScreenshotRecognitionEntry(
     available: Boolean,
@@ -52,26 +49,55 @@ internal fun ScreenshotRecognitionEntry(
     onCancel: () -> Unit,
 ) {
     if (runningRequestId == null) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilledTonalButton(
-                onClick = onPick,
-                enabled = available,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+        YanHuoActionPanel(
+            onClick = { if (available) onPick() },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            containerColor = if (available) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Default.DocumentScanner,
-                    contentDescription = null,
-                    modifier = Modifier.size(ButtonDefaults.IconSize),
-                )
-                Text("从截图识别", modifier = Modifier.padding(start = 8.dp))
-            }
-            if (!available) {
-                Text(
-                    text = "需先在设置中启用 DeepSeek 并填写 API Key",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Surface(
+                    modifier = Modifier.size(34.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = yanHuoColors.iconTileBg,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (available) {
+                                yanHuoColors.iconTileFg
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "从支付截图识别",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (available) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = if (available) "自动填充支付宝、美团、抖音等截图字段" else "需先在设置中启用 DeepSeek 并填写 API Key",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                if (available) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         return
@@ -86,26 +112,32 @@ internal fun ScreenshotRecognitionEntry(
     }
     YanHuoPanel(
         modifier = Modifier.fillMaxWidth(),
-        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(16.dp),
+        containerColor = yanHuoColors.incomeSoft,
+        showHairline = false,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 2.2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
             Column(
-                modifier = Modifier.weight(1f).padding(start = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f).padding(start = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 Text(
                     text = "正在识别截图…",
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
                     text = "思考模式可能需要几十秒 · 已用 $elapsedSeconds 秒",
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
                 )
             }
             TextButton(onClick = onCancel) {
@@ -119,26 +151,30 @@ internal fun ScreenshotRecognitionEntry(
 internal fun ScreenshotNoticePanel(notice: ScreenshotNotice) {
     val (containerColor, contentColor) = when (notice) {
         is ScreenshotNotice.Filled ->
-            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+            yanHuoColors.brandContainer to yanHuoColors.brandPrimary
         is ScreenshotNotice.Failed ->
             MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
     }
-    YanHuoPanel(modifier = Modifier.fillMaxWidth(), containerColor = containerColor) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             when (notice) {
                 is ScreenshotNotice.Filled -> {
                     Text(
-                        text = "已根据截图填写，请核对后保存",
+                        text = "已根据截图填充，请核对后保存",
                         color = contentColor,
                         style = MaterialTheme.typography.titleSmall,
                     )
                     for (warning in notice.warnings) {
                         Text(
                             text = "· $warning",
-                            color = contentColor,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -163,18 +199,19 @@ internal fun ScreenshotNoticePanel(notice: ScreenshotNotice) {
 @Composable
 internal fun PossibleDuplicatePanel(records: List<LedgerRecordEntity>) {
     val formatter = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm") }
-    val zone = remember { ZoneId.systemDefault() }
-    YanHuoPanel(
+    val zone = LedgerTime.zone
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = RoundedCornerShape(14.dp),
+        color = yanHuoColors.warningSoft,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = "可能已经记过这笔",
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                color = yanHuoColors.warningAccent,
                 style = MaterialTheme.typography.titleSmall,
             )
             for (record in records) {
@@ -185,13 +222,13 @@ internal fun PossibleDuplicatePanel(records: List<LedgerRecordEntity>) {
                 Row {
                     Text(
                         text = "$time · ${formatMoney(record.amountCents)}",
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
                         text = " · $description",
                         modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -200,8 +237,8 @@ internal fun PossibleDuplicatePanel(records: List<LedgerRecordEntity>) {
             }
             Text(
                 text = "如果是同一笔，取消即可；确认不是再保存。",
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
             )
         }
     }

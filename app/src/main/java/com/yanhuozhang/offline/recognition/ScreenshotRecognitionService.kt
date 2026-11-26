@@ -1,6 +1,8 @@
 package com.yanhuozhang.offline.recognition
 
+import com.yanhuozhang.offline.core.LedgerTime
 import com.yanhuozhang.offline.data.LedgerRepository
+import com.yanhuozhang.offline.data.isUncategorized
 import com.yanhuozhang.offline.settings.SettingsRepository
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -17,12 +19,12 @@ class ScreenshotRecognitionService(
     private val ledgerRepository: LedgerRepository,
     private val imageEncoder: ScreenshotImageEncoder,
     private val recognizer: ScreenshotRecognizer,
-    private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val zoneId: ZoneId = LedgerTime.zone,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     suspend fun recognize(imageBytes: ByteArray): ScreenshotRecognitionResult {
         val settings = settingsRepository.settings.first()
-        if (!settings.deepSeekEnabled || settings.deepSeekApiKey.isBlank()) {
+        if (!settings.deepSeekReady) {
             return ScreenshotRecognitionResult.Failed("请先在设置中启用 DeepSeek 并填写 API Key")
         }
         val image = try {
@@ -33,7 +35,7 @@ class ScreenshotRecognitionService(
             return ScreenshotRecognitionResult.Failed("图片太大，无法处理")
         }
         val categories = ledgerRepository.categories.first().filter { category ->
-            category.isActive && category.name != UNCATEGORIZED_NAME
+            category.isActive && !category.isUncategorized
         }
         val result = recognizer.recognize(
             image = image,
@@ -54,9 +56,5 @@ class ScreenshotRecognitionService(
             paymentChannel = transaction.paymentChannel,
         ) ?: return result
         return ScreenshotRecognitionResult.Recognized(transaction.copy(categoryId = localCategoryId))
-    }
-
-    private companion object {
-        const val UNCATEGORIZED_NAME = "未分类"
     }
 }

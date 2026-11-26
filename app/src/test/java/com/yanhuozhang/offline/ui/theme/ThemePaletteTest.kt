@@ -4,19 +4,28 @@ import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThemePaletteTest {
     @Test
-    fun `green stays an accent while the background is neutral`() {
-        assertEquals(Color(0xFF2D6A4F), YanHuoLightColors.primary)
-        assertEquals(Color(0xFFF3F4F6), YanHuoLightColors.background)
+    fun `light theme uses fresh indigo brand on cool fintech canvas`() {
+        assertEquals(Color(0xFF3B5BDB), YanHuoLightColors.primary)
+        assertEquals(Color(0xFFEEF2FF), YanHuoLightColors.primaryContainer)
+        assertEquals(Color(0xFFF5F7FA), YanHuoLightColors.background)
         assertEquals(Color.White, YanHuoLightColors.surface)
     }
 
     @Test
-    fun `cards separate from the background without borders`() {
-        // 卡片不再描边，所以 surface 与 background 必须有可见明度差。
+    fun `dark theme uses slate canvas and elevated surface`() {
+        assertEquals(Color(0xFF6366F1), YanHuoDarkColors.primary)
+        assertEquals(Color(0xFF1E1B4B), YanHuoDarkColors.primaryContainer)
+        assertEquals(Color(0xFF0F172A), YanHuoDarkColors.background)
+        assertEquals(Color(0xFF1E293B), YanHuoDarkColors.surface)
+    }
+
+    @Test
+    fun `cards separate from the background in both themes`() {
         assertNotEquals(YanHuoLightColors.background, YanHuoLightColors.surface)
         assertNotEquals(YanHuoDarkColors.background, YanHuoDarkColors.surface)
     }
@@ -32,6 +41,17 @@ class ThemePaletteTest {
         for (darkTheme in listOf(false, true)) {
             val money = yanHuoMoneyColors(darkTheme)
             assertNotEquals(money.income, money.expense)
+        }
+    }
+
+    @Test
+    fun `extended design tokens and chart palette stay readable in both themes`() {
+        for (darkTheme in listOf(false, true)) {
+            val extended = yanHuoExtendedColors(darkTheme)
+            assertNotEquals(extended.obsidianStart, extended.onObsidian)
+            assertNotEquals(extended.iconTileBg, extended.iconTileFg)
+            assertNotEquals(extended.bgCanvas, extended.bgSurface)
+            assertTrue(extended.chartPalette.size >= 8)
         }
     }
 }

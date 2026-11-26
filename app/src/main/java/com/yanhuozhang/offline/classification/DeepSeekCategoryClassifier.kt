@@ -1,20 +1,17 @@
 package com.yanhuozhang.offline.classification
 
 import com.yanhuozhang.offline.data.RemoteClassificationContext
+import com.yanhuozhang.offline.deepseek.DeepSeekCallResult
+import com.yanhuozhang.offline.deepseek.DeepSeekChatClient
+import com.yanhuozhang.offline.deepseek.DeepSeekPayloads
+import com.yanhuozhang.offline.deepseek.messageContent
 import com.yanhuozhang.offline.settings.DeepSeekModel
 import com.yanhuozhang.offline.settings.DeepSeekThinkingMode
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -30,7 +27,9 @@ sealed interface RemoteCategoryResult {
     data class NeedsManualReview(val reason: String) : RemoteCategoryResult
 }
 
-class DeepSeekCategoryClassifier {
+class DeepSeekCategoryClassifier(
+    private val chatClient: DeepSeekChatClient = DeepSeekChatClient(),
+) {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun classify(
@@ -38,45 +37,23 @@ class DeepSeekCategoryClassifier {
         apiKey: String,
         model: DeepSeekModel = DeepSeekModel.FLASH,
         thinkingMode: DeepSeekThinkingMode = DeepSeekThinkingMode.DISABLED,
-    ): RemoteCategoryResult = withContext(Dispatchers.IO) {
+    ): RemoteCategoryResult {
         if (apiKey.isBlank()) {
-            return@withContext RemoteCategoryResult.NeedsManualReview("未配置 DeepSeek API Key")
+            return RemoteCategoryResult.NeedsManualReview("未配置 DeepSeek API Key")
         }
-        val connection = (URL(API_URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MILLIS
-            readTimeout = if (thinkingMode == DeepSeekThinkingMode.ENABLED) {
+        val response = chatClient.post(
+            apiKey = apiKey,
+            requestBody = buildRequest(context, model, thinkingMode),
+            purpose = "分类",
+            readTimeoutMillis = if (thinkingMode == DeepSeekThinkingMode.ENABLED) {
                 THINKING_READ_TIMEOUT_MILLIS
             } else {
                 STANDARD_READ_TIMEOUT_MILLIS
-            }
-            doOutput = true
-            setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
-            setRequestProperty("Content-Type", "application/json")
-        }
-
-        try {
-            val requestBody = buildRequest(context, model, thinkingMode)
-            connection.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
-                writer.write(requestBody)
-            }
-            val statusCode = connection.responseCode
-            if (statusCode !in 200..299) {
-                return@withContext RemoteCategoryResult.NeedsManualReview(
-                    "DeepSeek 请求失败（HTTP $statusCode）",
-                )
-            }
-            val responseText = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                reader.readText()
-            }
-            parseResponse(responseText, context)
-        } catch (error: Exception) {
-            RemoteCategoryResult.NeedsManualReview(
-                error.message?.takeIf { message -> message.isNotBlank() }
-                    ?: "DeepSeek 请求异常",
-            )
-        } finally {
-            connection.disconnect()
+            },
+        )
+        return when (response) {
+            is DeepSeekCallResult.Failure -> RemoteCategoryResult.NeedsManualReview(response.reason)
+            is DeepSeekCallResult.Success -> parseResponse(response.body, context)
         }
     }
 
@@ -110,14 +87,15 @@ class DeepSeekCategoryClassifier {
             不得创建新分类。请只输出 JSON：
             {"categoryId":整数,"confidence":0到1的小数,"reason":"简短理由","needsManualReview":布尔值}
         """.trimIndent()
-        return buildJsonObject {
-            put("model", model.apiValue)
-            put(
-                "thinking",
-                buildJsonObject {
-                    put("type", thinkingMode.apiValue)
-                },
-            )
+        return DeepSeekPayloads.chatRequest(
+            model = model,
+            thinkingMode = thinkingMode,
+            jsonOutput = true,
+            messages = buildJsonArray {
+                add(DeepSeekPayloads.textMessage("system", systemPrompt))
+                add(DeepSeekPayloads.textMessage("user", transaction.toString()))
+            },
+        ) {
             put("temperature", 0.1)
             put(
                 "max_tokens",
@@ -127,20 +105,7 @@ class DeepSeekCategoryClassifier {
                     STANDARD_MAX_TOKENS
                 },
             )
-            put(
-                "response_format",
-                buildJsonObject {
-                    put("type", "json_object")
-                },
-            )
-            put(
-                "messages",
-                buildJsonArray {
-                    add(message("system", systemPrompt))
-                    add(message("user", transaction.toString()))
-                },
-            )
-        }.toString()
+        }
     }
 
     internal fun parseResponse(
@@ -148,15 +113,8 @@ class DeepSeekCategoryClassifier {
         context: RemoteClassificationContext,
     ): RemoteCategoryResult {
         return try {
-            val response = json.parseToJsonElement(responseText).jsonObject
-            val choices = response["choices"]?.jsonArray ?: JsonArray(emptyList())
-            val content = choices.firstOrNull()
-                ?.jsonObject
-                ?.get("message")
-                ?.jsonObject
-                ?.get("content")
-                ?.jsonPrimitive
-                ?.content
+            val content = DeepSeekPayloads.firstChoice(responseText)
+                ?.messageContent()
                 ?: return RemoteCategoryResult.NeedsManualReview("DeepSeek 未返回分类结果")
             val result = json.parseToJsonElement(content).jsonObject
             val categoryId = result["categoryId"]?.jsonPrimitive?.longOrNull ?: 0L
@@ -177,16 +135,7 @@ class DeepSeekCategoryClassifier {
         }
     }
 
-    private fun message(role: String, content: String): JsonObject {
-        return buildJsonObject {
-            put("role", role)
-            put("content", content)
-        }
-    }
-
     companion object {
-        private const val API_URL = "https://api.deepseek.com/chat/completions"
-        private const val CONNECT_TIMEOUT_MILLIS = 5_000
         private const val STANDARD_READ_TIMEOUT_MILLIS = 15_000
         private const val THINKING_READ_TIMEOUT_MILLIS = 45_000
         private const val STANDARD_MAX_TOKENS = 160
